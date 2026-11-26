@@ -227,6 +227,7 @@
         "printOrientation": { "type": "string", "enum": ["portrait", "landscape"] },
         "printPaperSize": { "type": "string", "enum": ["A4", "F4", "Letter", "Legal", "A5", "B5"] },
         "printVisibility": { "type": "object" },
+        "printReportDefaults": { "type": "object" },
         "signatureLayout": { "type": "object" },
         "classes": { "type": "array" }
       },

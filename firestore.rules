@@ -198,7 +198,7 @@ service cloud.firestore {
 
     function isValidAppSettings(d) {
       return d.keys().hasAll(['appName', 'appSubtitle', 'appLogoUrl', 'kopLogoLeft', 'kopLogoRight', 'kopLines', 'signCity', 'signDate', 'signLeftTitle', 'signLeftName', 'signLeftNip', 'signRightTitle', 'signRightName', 'signRightNip'])
-        && d.keys().hasOnly(['appName', 'appSubtitle', 'appLogoUrl', 'kopLogoLeft', 'kopLogoRight', 'kopLines', 'signCity', 'signDate', 'reportDateMode', 'signLeftTitle', 'signLeftName', 'signLeftNip', 'signRightTitle', 'signRightName', 'signRightNip', 'printOrientation', 'printPaperSize', 'printVisibility', 'signatureLayout', 'classes'])
+        && d.keys().hasOnly(['appName', 'appSubtitle', 'appLogoUrl', 'kopLogoLeft', 'kopLogoRight', 'kopLines', 'signCity', 'signDate', 'reportDateMode', 'signLeftTitle', 'signLeftName', 'signLeftNip', 'signRightTitle', 'signRightName', 'signRightNip', 'printOrientation', 'printPaperSize', 'printVisibility', 'printReportDefaults', 'signatureLayout', 'classes'])
         && isStr(d.appName, 1, 200)
         && isStr(d.appSubtitle, 0, 500)
         && isStr(d.appLogoUrl, 0, 900000)
@@ -217,6 +217,7 @@ service cloud.firestore {
         && (!('printOrientation' in d) || d.printOrientation in ['portrait', 'landscape'])
         && (!('printPaperSize' in d) || d.printPaperSize in ['A4', 'F4', 'Letter', 'Legal', 'A5', 'B5'])
         && (!('printVisibility' in d) || d.printVisibility is map)
+        && (!('printReportDefaults' in d) || (d.printReportDefaults is map && d.printReportDefaults.keys().size() <= 20))
         && (!('signatureLayout' in d) || d.signatureLayout is map)
         && (!('classes' in d) || isStrList(d.classes, 100, 32));
     }

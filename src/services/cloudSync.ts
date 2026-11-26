@@ -177,6 +177,9 @@ function normalizeDatabase(raw: SapaBkDatabase): SapaBkDatabase {
             ? rawSettings.printPaperSize
             : 'A4',
         printVisibility: resolvePrintVisibility(rawSettings),
+        ...(rawSettings.printReportDefaults && typeof rawSettings.printReportDefaults === 'object'
+          ? { printReportDefaults: rawSettings.printReportDefaults }
+          : {}),
         classes: getSchoolClasses(rawSettings).slice(0, 100),
         signatureLayout: resolveSignatureLayout(rawSettings),
       })
