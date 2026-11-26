@@ -1,0 +1,6 @@
+{
+  "name": "Sapa BK",
+  "description": "Aplikasi web layanan Bimbingan dan Konseling terpadu dengan sinkronisasi database cloud Supabase & Firebase, manajemen kehadiran matriks, konseling online real-time, bimbingan klasikal, buku tamu QR, dan cetak laporan multi-format.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,306 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isStr(v, minLen, maxLen) {
+      return v is string && v.size() >= minLen && v.size() <= maxLen;
+    }
+
+    function isStrList(v, maxItems, maxItemLen) {
+      return v is list && v.size() <= maxItems && (v.size() == 0 || isStr(v[0], 0, maxItemLen));
+    }
+
+    function isBoundedQuery(maxLimit) {
+      return request.query.limit != null && request.query.limit <= maxLimit;
+    }
+
+    function isValidCounselor(d) {
+      return d.keys().hasAll(['id', 'nip', 'nama', 'email', 'noHp', 'jabatan', 'pendidikan', 'foto', 'kelasAmpuan', 'status'])
+        && d.keys().hasOnly(['id', 'nip', 'nama', 'email', 'noHp', 'jabatan', 'pendidikan', 'foto', 'kelasAmpuan', 'status', 'ttdUrl'])
+        && isValidId(d.id)
+        && isStr(d.nip, 0, 64)
+        && isStr(d.nama, 1, 160)
+        && isStr(d.email, 0, 160)
+        && isStr(d.noHp, 0, 40)
+        && isStr(d.jabatan, 0, 160)
+        && isStr(d.pendidikan, 0, 160)
+        && isStr(d.foto, 0, 350000)
+        && (!('ttdUrl' in d) || isStr(d.ttdUrl, 0, 350000))
+        && isStrList(d.kelasAmpuan, 50, 32)
+        && d.status in ['Aktif', 'Nonaktif'];
+    }
+
+    function isValidStudent(d) {
+      return d.keys().hasAll(['id', 'nis', 'nisn', 'nama', 'kelas', 'noAbsen', 'tempat', 'tanggalLahir', 'email', 'foto', 'alamat', 'noHp', 'jenisKelamin', 'status', 'waliKelas', 'guruBk', 'isSekretaris'])
+        && d.keys().hasOnly(['id', 'nis', 'nisn', 'nama', 'kelas', 'noAbsen', 'tempat', 'tanggalLahir', 'email', 'foto', 'alamat', 'noHp', 'jenisKelamin', 'status', 'waliKelas', 'guruBk', 'isSekretaris', 'perwalian'])
+        && isValidId(d.id)
+        && isStr(d.nis, 1, 40)
+        && isStr(d.nisn, 1, 40)
+        && isStr(d.nama, 1, 160)
+        && isStr(d.kelas, 1, 32)
+        && (d.noAbsen is int || d.noAbsen is number)
+        && isStr(d.tempat, 0, 100)
+        && isStr(d.tanggalLahir, 0, 32)
+        && isStr(d.email, 0, 160)
+        && isStr(d.foto, 0, 350000)
+        && isStr(d.alamat, 0, 300)
+        && isStr(d.noHp, 0, 40)
+        && d.jenisKelamin in ['L', 'P']
+        && d.status in ['Aktif', 'Nonaktif', 'Pindah', 'Lulus']
+        && isStr(d.waliKelas, 0, 160)
+        && isStr(d.guruBk, 0, 160)
+        && d.isSekretaris is bool
+        && (!('perwalian' in d) || (d.perwalian is map && d.perwalian.keys().size() <= 75));
+    }
+
+    function isValidUser(d) {
+      return d.keys().hasAll(['id', 'username', 'password', 'name', 'role', 'email', 'nipOrNis', 'status'])
+        && d.keys().hasOnly(['id', 'username', 'password', 'name', 'role', 'email', 'nipOrNis', 'status', 'linkedId', 'kelas', 'assignedClasses'])
+        && isValidId(d.id)
+        && isStr(d.username, 1, 160)
+        && isStr(d.password, 1, 128)
+        && isStr(d.name, 1, 160)
+        && d.role in ['admin', 'guru_bk', 'sekretaris', 'siswa']
+        && isStr(d.email, 0, 160)
+        && isStr(d.nipOrNis, 0, 64)
+        && d.status in ['Aktif', 'Nonaktif']
+        && (!('linkedId' in d) || isStr(d.linkedId, 0, 128))
+        && (!('kelas' in d) || isStr(d.kelas, 0, 32))
+        && (!('assignedClasses' in d) || isStrList(d.assignedClasses, 50, 32));
+    }
+
+    function isValidChatThread(d) {
+      return d.keys().hasAll(['id', 'studentId', 'studentName', 'studentClass', 'counselorId', 'counselorName', 'category', 'status', 'updatedAt', 'unreadByStudent', 'unreadByCounselor', 'messages'])
+        && d.keys().hasOnly(['id', 'studentId', 'studentName', 'studentClass', 'counselorId', 'counselorName', 'category', 'status', 'updatedAt', 'unreadByStudent', 'unreadByCounselor', 'messages'])
+        && isValidId(d.id)
+        && isStr(d.studentId, 1, 128)
+        && isStr(d.studentName, 1, 160)
+        && isStr(d.studentClass, 1, 32)
+        && isStr(d.counselorId, 1, 128)
+        && isStr(d.counselorName, 1, 160)
+        && d.category in ['Konseling Pribadi', 'Layanan Belajar', 'Bimbingan Karir']
+        && d.status in ['Aktif', 'Selesai']
+        && isStr(d.updatedAt, 1, 64)
+        && (d.unreadByStudent is int || d.unreadByStudent is number)
+        && (d.unreadByCounselor is int || d.unreadByCounselor is number)
+        && d.messages is list && d.messages.size() <= 1000;
+    }
+
+    function isValidAttendance(d) {
+      return d.keys().hasAll(['id', 'date', 'kelas', 'studentId', 'status', 'keterangan', 'updatedBy', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'date', 'kelas', 'studentId', 'status', 'keterangan', 'updatedBy', 'updatedAt'])
+        && isValidId(d.id)
+        && isStr(d.date, 1, 32)
+        && isStr(d.kelas, 1, 32)
+        && isStr(d.studentId, 1, 128)
+        && d.status in ['H', 'S', 'I', 'A', 'D']
+        && isStr(d.keterangan, 0, 300)
+        && isStr(d.updatedBy, 0, 160)
+        && isStr(d.updatedAt, 1, 64);
+    }
+
+    function isValidGuidance(d) {
+      return d.keys().hasAll(['id', 'tanggal', 'waktu', 'jenis', 'topik', 'deskripsi', 'lokasi', 'counselorId', 'counselorName', 'targetClasses', 'targetStudentIds', 'status'])
+        && d.keys().hasOnly(['id', 'tanggal', 'waktu', 'jenis', 'topik', 'deskripsi', 'lokasi', 'counselorId', 'counselorName', 'targetClasses', 'targetStudentIds', 'status', 'scopeMode'])
+        && isValidId(d.id)
+        && isStr(d.tanggal, 1, 32)
+        && isStr(d.waktu, 0, 64)
+        && d.jenis in ['Bimbingan Klasikal', 'Panggilan Siswa', 'Konseling Kelompok']
+        && isStr(d.topik, 1, 500)
+        && isStr(d.deskripsi, 0, 5000)
+        && isStr(d.lokasi, 0, 160)
+        && isStr(d.counselorId, 0, 128)
+        && isStr(d.counselorName, 0, 160)
+        && isStrList(d.targetClasses, 100, 32)
+        && isStrList(d.targetStudentIds, 1000, 128)
+        && d.status in ['Terjadwal', 'Berlangsung', 'Selesai']
+        && (!('scopeMode' in d) || d.scopeMode in ['menyeluruh', 'individu']);
+    }
+
+    function isValidBkService(d) {
+      return d.keys().hasAll(['id', 'tanggal', 'jenisLayanan', 'bidangLayanan', 'topik', 'counselorId', 'counselorName', 'studentIds', 'studentNames', 'kelasList', 'uraianPermasalahan', 'tindakanHasil', 'tindakLanjut', 'lokasi', 'status'])
+        && d.keys().hasOnly(['id', 'tanggal', 'jenisLayanan', 'bidangLayanan', 'topik', 'counselorId', 'counselorName', 'studentIds', 'studentNames', 'kelasList', 'uraianPermasalahan', 'tindakanHasil', 'tindakLanjut', 'lokasi', 'status', 'submittedByRole', 'scopeMode'])
+        && isValidId(d.id)
+        && isStr(d.tanggal, 1, 32)
+        && isStr(d.jenisLayanan, 1, 100)
+        && d.bidangLayanan in ['Pribadi', 'Sosial', 'Belajar', 'Karir']
+        && isStr(d.topik, 1, 500)
+        && isStr(d.counselorId, 0, 128)
+        && isStr(d.counselorName, 0, 160)
+        && isStrList(d.studentIds, 1000, 128)
+        && isStrList(d.studentNames, 1000, 160)
+        && isStrList(d.kelasList, 100, 32)
+        && isStr(d.uraianPermasalahan, 0, 5000)
+        && isStr(d.tindakanHasil, 0, 5000)
+        && isStr(d.tindakLanjut, 0, 5000)
+        && isStr(d.lokasi, 0, 160)
+        && d.status in ['Diajukan', 'Terjadwal', 'Berlangsung', 'Selesai']
+        && (!('submittedByRole' in d) || isStr(d.submittedByRole, 0, 32))
+        && (!('scopeMode' in d) || d.scopeMode in ['menyeluruh', 'individu']);
+    }
+
+    function isValidBkJournal(d) {
+      return d.keys().hasAll(['id', 'tanggal', 'jamKe', 'kelas', 'mapel', 'materiPokok', 'kegiatanKelas', 'counselorId', 'counselorName', 'attendanceEntries', 'summary', 'createdBy', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'tanggal', 'jamKe', 'kelas', 'mapel', 'materiPokok', 'kegiatanKelas', 'counselorId', 'counselorName', 'attendanceEntries', 'summary', 'createdBy', 'updatedAt'])
+        && isValidId(d.id)
+        && isStr(d.tanggal, 1, 32)
+        && isStr(d.jamKe, 1, 40)
+        && isStr(d.kelas, 1, 32)
+        && isStr(d.mapel, 1, 80)
+        && isStr(d.materiPokok, 1, 500)
+        && isStr(d.kegiatanKelas, 0, 5000)
+        && isStr(d.counselorId, 0, 128)
+        && isStr(d.counselorName, 0, 160)
+        && d.attendanceEntries is list && d.attendanceEntries.size() <= 120
+        && d.summary is map
+        && isStr(d.createdBy, 0, 160)
+        && isStr(d.updatedAt, 1, 64);
+    }
+
+    function isValidGuestbook(d) {
+      return d.keys().hasAll(['id', 'timestamp', 'namaPengunjung', 'kategori', 'noWhatsapp', 'pihakDitemui', 'uraianKepentingan', 'metodeCheckIn'])
+        && d.keys().hasOnly(['id', 'timestamp', 'namaPengunjung', 'kategori', 'namaSiswaTerkait', 'noWhatsapp', 'pihakDitemui', 'uraianKepentingan', 'metodeCheckIn'])
+        && isValidId(d.id)
+        && isStr(d.timestamp, 1, 64)
+        && isStr(d.namaPengunjung, 1, 160)
+        && d.kategori in ['Wali Murid', 'Alumni', 'Tamu Dinas/Instansi', 'Umum']
+        && (!('namaSiswaTerkait' in d) || isStr(d.namaSiswaTerkait, 0, 160))
+        && isStr(d.noWhatsapp, 0, 40)
+        && isStr(d.pihakDitemui, 0, 160)
+        && isStr(d.uraianKepentingan, 0, 2000)
+        && d.metodeCheckIn in ['Formulir Web', 'QR Check-In'];
+    }
+
+    function isValidActivityLog(d) {
+      return d.keys().hasAll(['id', 'timestamp', 'actorName', 'actorRole', 'kategori', 'deskripsi'])
+        && d.keys().hasOnly(['id', 'timestamp', 'actorName', 'actorRole', 'studentId', 'studentName', 'kelas', 'kategori', 'deskripsi'])
+        && isValidId(d.id)
+        && isStr(d.timestamp, 1, 64)
+        && isStr(d.actorName, 1, 160)
+        && d.actorRole in ['admin', 'guru_bk', 'sekretaris', 'siswa', 'guest']
+        && (!('studentId' in d) || isStr(d.studentId, 0, 128))
+        && (!('studentName' in d) || isStr(d.studentName, 0, 160))
+        && (!('kelas' in d) || isStr(d.kelas, 0, 32))
+        && d.kategori in ['Konseling', 'Kehadiran', 'Bimbingan Klasikal', 'Layanan BK', 'Jurnal Guru BK', 'Buku Tamu', 'Sistem']
+        && isStr(d.deskripsi, 1, 2000);
+    }
+
+    function isValidAppSettings(d) {
+      return d.keys().hasAll(['appName', 'appSubtitle', 'appLogoUrl', 'kopLogoLeft', 'kopLogoRight', 'kopLines', 'signCity', 'signDate', 'signLeftTitle', 'signLeftName', 'signLeftNip', 'signRightTitle', 'signRightName', 'signRightNip'])
+        && d.keys().hasOnly(['appName', 'appSubtitle', 'appLogoUrl', 'kopLogoLeft', 'kopLogoRight', 'kopLines', 'signCity', 'signDate', 'reportDateMode', 'signLeftTitle', 'signLeftName', 'signLeftNip', 'signRightTitle', 'signRightName', 'signRightNip', 'printOrientation', 'printPaperSize', 'printVisibility', 'signatureLayout', 'classes'])
+        && isStr(d.appName, 1, 200)
+        && isStr(d.appSubtitle, 0, 500)
+        && isStr(d.appLogoUrl, 0, 900000)
+        && isStr(d.kopLogoLeft, 0, 900000)
+        && isStr(d.kopLogoRight, 0, 900000)
+        && d.kopLines is list && d.kopLines.size() <= 12
+        && isStr(d.signCity, 0, 160)
+        && isStr(d.signDate, 0, 160)
+        && (!('reportDateMode' in d) || d.reportDateMode in ['auto', 'manual'])
+        && isStr(d.signLeftTitle, 0, 500)
+        && isStr(d.signLeftName, 0, 240)
+        && isStr(d.signLeftNip, 0, 160)
+        && isStr(d.signRightTitle, 0, 500)
+        && isStr(d.signRightName, 0, 240)
+        && isStr(d.signRightNip, 0, 160)
+        && (!('printOrientation' in d) || d.printOrientation in ['portrait', 'landscape'])
+        && (!('printPaperSize' in d) || d.printPaperSize in ['A4', 'F4', 'Letter', 'Legal', 'A5', 'B5'])
+        && (!('printVisibility' in d) || d.printVisibility is map)
+        && (!('signatureLayout' in d) || d.signatureLayout is map)
+        && (!('classes' in d) || isStrList(d.classes, 100, 32));
+    }
+
+    match /counselors/{counselorId} {
+      allow get: if isValidId(counselorId);
+      allow list: if isBoundedQuery(5000);
+      allow create, update: if isValidId(counselorId) && isValidCounselor(incoming());
+      allow delete: if isValidId(counselorId);
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId);
+      allow list: if isBoundedQuery(5000);
+      allow create, update: if isValidId(studentId) && isValidStudent(incoming());
+      allow delete: if isValidId(studentId);
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if isBoundedQuery(5000);
+      allow create, update: if isValidId(userId) && isValidUser(incoming());
+      allow delete: if isValidId(userId);
+    }
+
+    match /chats/{threadId} {
+      allow get: if isValidId(threadId);
+      allow list: if isBoundedQuery(5000);
+      allow create, update: if isValidId(threadId) && isValidChatThread(incoming());
+      allow delete: if isValidId(threadId);
+    }
+
+    match /attendance/{recordId} {
+      allow get: if isValidId(recordId);
+      allow list: if isBoundedQuery(5000);
+      allow create, update: if isValidId(recordId) && isValidAttendance(incoming());
+      allow delete: if isValidId(recordId);
+    }
+
+    match /guidance_sessions/{sessionId} {
+      allow get: if isValidId(sessionId);
+      allow list: if isBoundedQuery(5000);
+      allow create, update: if isValidId(sessionId) && isValidGuidance(incoming());
+      allow delete: if isValidId(sessionId);
+    }
+
+    match /bk_services/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if isBoundedQuery(5000);
+      allow create, update: if isValidId(serviceId) && isValidBkService(incoming());
+      allow delete: if isValidId(serviceId);
+    }
+
+    match /bk_journals/{journalId} {
+      allow get: if isValidId(journalId);
+      allow list: if isBoundedQuery(5000);
+      allow create, update: if isValidId(journalId) && isValidBkJournal(incoming());
+      allow delete: if isValidId(journalId);
+    }
+
+    match /guestbook/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if isBoundedQuery(5000);
+      allow create, update: if isValidId(entryId) && isValidGuestbook(incoming());
+      allow delete: if isValidId(entryId);
+    }
+
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if isBoundedQuery(5000);
+      allow create, update: if isValidId(logId) && isValidActivityLog(incoming());
+      allow delete: if isValidId(logId);
+    }
+
+    match /app_settings/{settingId} {
+      allow get: if settingId == 'main';
+      allow list: if isBoundedQuery(20);
+      allow create, update: if settingId == 'main' && isValidAppSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /test/{testId} {
+      allow get: if testId == 'connection';
+      allow list, write: if false;
+    }
+  }
+}

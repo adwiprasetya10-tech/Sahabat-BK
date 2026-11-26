@@ -1,0 +1,295 @@
+{
+  "entities": {
+    "Counselor": {
+      "title": "Counselor",
+      "description": "Data Guru BK dan pembagian kelas ampuan.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nip": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 160 },
+        "noHp": { "type": "string", "maxLength": 40 },
+        "jabatan": { "type": "string", "maxLength": 160 },
+        "pendidikan": { "type": "string", "maxLength": 160 },
+        "foto": { "type": "string", "maxLength": 250000 },
+        "ttdUrl": { "type": "string", "maxLength": 250000 },
+        "kelasAmpuan": { "type": "array" },
+        "status": { "type": "string", "enum": ["Aktif", "Nonaktif"] }
+      },
+      "required": ["id", "nip", "nama", "email", "noHp", "jabatan", "pendidikan", "foto", "kelasAmpuan", "status"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Data biodata peserta didik dan penunjukan Sekretaris Kelas.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nis": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "nisn": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "kelas": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "noAbsen": { "type": "number" },
+        "tempat": { "type": "string", "maxLength": 100 },
+        "tanggalLahir": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 160 },
+        "foto": { "type": "string", "maxLength": 250000 },
+        "alamat": { "type": "string", "maxLength": 300 },
+        "noHp": { "type": "string", "maxLength": 40 },
+        "jenisKelamin": { "type": "string", "enum": ["L", "P"] },
+        "status": { "type": "string", "enum": ["Aktif", "Nonaktif", "Pindah", "Lulus"] },
+        "waliKelas": { "type": "string", "maxLength": 160 },
+        "guruBk": { "type": "string", "maxLength": 160 },
+        "isSekretaris": { "type": "boolean" },
+        "perwalian": {
+          "type": "object",
+          "description": "Data lengkap pendataan siswa perwalian & buku induk (bagian A-F)."
+        }
+      },
+      "required": ["id", "nis", "nisn", "nama", "kelas", "noAbsen", "jenisKelamin", "status", "isSekretaris"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Akun login terpadu Sapa BK untuk Admin, Guru BK, Sekretaris, dan Siswa.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "password": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "guru_bk", "sekretaris", "siswa"] },
+        "email": { "type": "string", "maxLength": 160 },
+        "nipOrNis": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["Aktif", "Nonaktif"] },
+        "linkedId": { "type": "string", "maxLength": 128 },
+        "kelas": { "type": "string", "maxLength": 32 },
+        "assignedClasses": { "type": "array" }
+      },
+      "required": ["id", "username", "password", "name", "role", "email", "nipOrNis", "status"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Percakapan konseling privat antara siswa dan Guru BK.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 160 },
+        "studentClass": { "type": "string", "maxLength": 32 },
+        "counselorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "counselorName": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["Konseling Pribadi", "Layanan Belajar", "Bimbingan Karir"] },
+        "status": { "type": "string", "enum": ["Aktif", "Selesai"] },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "unreadByStudent": { "type": "number" },
+        "unreadByCounselor": { "type": "number" },
+        "messages": { "type": "array" }
+      },
+      "required": ["id", "studentId", "studentName", "studentClass", "counselorId", "counselorName", "category", "status", "updatedAt", "unreadByStudent", "unreadByCounselor", "messages"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Catatan kehadiran harian peserta didik.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "kelas": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["H", "S", "I", "A", "D"] },
+        "keterangan": { "type": "string", "maxLength": 300 },
+        "updatedBy": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "date", "kelas", "studentId", "status", "keterangan", "updatedBy", "updatedAt"]
+    },
+    "GuidanceSession": {
+      "title": "GuidanceSession",
+      "description": "Jadwal bimbingan klasikal, panggilan siswa, dan konseling kelompok.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tanggal": { "type": "string", "maxLength": 32 },
+        "waktu": { "type": "string", "maxLength": 64 },
+        "jenis": { "type": "string", "enum": ["Bimbingan Klasikal", "Panggilan Siswa", "Konseling Kelompok"] },
+        "topik": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "deskripsi": { "type": "string", "maxLength": 5000 },
+        "lokasi": { "type": "string", "maxLength": 160 },
+        "counselorId": { "type": "string", "maxLength": 128 },
+        "counselorName": { "type": "string", "maxLength": 160 },
+        "targetClasses": { "type": "array" },
+        "targetStudentIds": { "type": "array" },
+        "status": { "type": "string", "enum": ["Terjadwal", "Berlangsung", "Selesai"] },
+        "scopeMode": { "type": "string", "enum": ["menyeluruh", "individu"] }
+      },
+      "required": ["id", "tanggal", "waktu", "jenis", "topik", "deskripsi", "lokasi", "counselorId", "counselorName", "targetClasses", "targetStudentIds", "status"]
+    },
+    "BkServiceRecord": {
+      "title": "BkServiceRecord",
+      "description": "Rekam pelaksanaan 12 jenis layanan BK baik menyeluruh maupun individu.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tanggal": { "type": "string", "maxLength": 32 },
+        "jenisLayanan": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "bidangLayanan": { "type": "string", "enum": ["Pribadi", "Sosial", "Belajar", "Karir"] },
+        "topik": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "counselorId": { "type": "string", "maxLength": 128 },
+        "counselorName": { "type": "string", "maxLength": 160 },
+        "studentIds": { "type": "array" },
+        "studentNames": { "type": "array" },
+        "kelasList": { "type": "array" },
+        "uraianPermasalahan": { "type": "string", "maxLength": 5000 },
+        "tindakanHasil": { "type": "string", "maxLength": 5000 },
+        "tindakLanjut": { "type": "string", "maxLength": 5000 },
+        "lokasi": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["Diajukan", "Terjadwal", "Berlangsung", "Selesai"] },
+        "submittedByRole": { "type": "string", "maxLength": 32 },
+        "scopeMode": { "type": "string", "enum": ["menyeluruh", "individu"] }
+      },
+      "required": ["id", "tanggal", "jenisLayanan", "bidangLayanan", "topik", "counselorId", "counselorName", "studentIds", "studentNames", "kelasList", "uraianPermasalahan", "tindakanHasil", "tindakLanjut", "lokasi", "status"]
+    },
+    "BkJournalEntry": {
+      "title": "BkJournalEntry",
+      "description": "Jurnal mengajar & layanan kelas Guru BK beserta rekap presensi siswa per pertemuan.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tanggal": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "jamKe": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "kelas": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "mapel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "materiPokok": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "kegiatanKelas": { "type": "string", "maxLength": 5000 },
+        "counselorId": { "type": "string", "maxLength": 128 },
+        "counselorName": { "type": "string", "maxLength": 160 },
+        "attendanceEntries": { "type": "array" },
+        "summary": { "type": "object" },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "tanggal", "jamKe", "kelas", "mapel", "materiPokok", "kegiatanKelas", "counselorId", "counselorName", "attendanceEntries", "summary", "createdBy", "updatedAt"]
+    },
+    "GuestbookEntry": {
+      "title": "GuestbookEntry",
+      "description": "Entri buku tamu digital via formulir web atau QR check-in.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "namaPengunjung": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "kategori": { "type": "string", "enum": ["Wali Murid", "Alumni", "Tamu Dinas/Instansi", "Umum"] },
+        "namaSiswaTerkait": { "type": "string", "maxLength": 160 },
+        "noWhatsapp": { "type": "string", "maxLength": 40 },
+        "pihakDitemui": { "type": "string", "maxLength": 160 },
+        "uraianKepentingan": { "type": "string", "maxLength": 2000 },
+        "metodeCheckIn": { "type": "string", "enum": ["Formulir Web", "QR Check-In"] }
+      },
+      "required": ["id", "timestamp", "namaPengunjung", "kategori", "noWhatsapp", "pihakDitemui", "uraianKepentingan", "metodeCheckIn"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Log aktivitas lintas akun dan layanan secara real-time.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "actorName": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "enum": ["admin", "guru_bk", "sekretaris", "siswa", "guest"] },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 160 },
+        "kelas": { "type": "string", "maxLength": 32 },
+        "kategori": { "type": "string", "enum": ["Konseling", "Kehadiran", "Bimbingan Klasikal", "Layanan BK", "Jurnal Guru BK", "Buku Tamu", "Sistem"] },
+        "deskripsi": { "type": "string", "maxLength": 2000 }
+      },
+      "required": ["id", "timestamp", "actorName", "actorRole", "kategori", "deskripsi"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Pengaturan aplikasi, kop surat 6 baris, jenis & orientasi kertas cetak, visibilitas elemen, dan studio tanda tangan.",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string", "maxLength": 200 },
+        "appSubtitle": { "type": "string", "maxLength": 500 },
+        "appLogoUrl": { "type": "string", "maxLength": 900000 },
+        "kopLogoLeft": { "type": "string", "maxLength": 900000 },
+        "kopLogoRight": { "type": "string", "maxLength": 900000 },
+        "kopLines": { "type": "array" },
+        "signCity": { "type": "string", "maxLength": 160 },
+        "signDate": { "type": "string", "maxLength": 160 },
+        "reportDateMode": { "type": "string", "enum": ["auto", "manual"] },
+        "signLeftTitle": { "type": "string", "maxLength": 500 },
+        "signLeftName": { "type": "string", "maxLength": 240 },
+        "signLeftNip": { "type": "string", "maxLength": 160 },
+        "signRightTitle": { "type": "string", "maxLength": 500 },
+        "signRightName": { "type": "string", "maxLength": 240 },
+        "signRightNip": { "type": "string", "maxLength": 160 },
+        "printOrientation": { "type": "string", "enum": ["portrait", "landscape"] },
+        "printPaperSize": { "type": "string", "enum": ["A4", "F4", "Letter", "Legal", "A5", "B5"] },
+        "printVisibility": { "type": "object" },
+        "signatureLayout": { "type": "object" },
+        "classes": { "type": "array" }
+      },
+      "required": ["appName", "appSubtitle", "appLogoUrl", "kopLogoLeft", "kopLogoRight", "kopLines", "signCity", "signDate", "signLeftTitle", "signLeftName", "signLeftNip", "signRightTitle", "signRightName", "signRightNip"]
+    },
+    "ConnectionTest": {
+      "title": "ConnectionTest",
+      "description": "Dokumen verifikasi konektivitas Firestore.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["status"]
+    }
+  },
+  "firestore": {
+    "/counselors/{counselorId}": {
+      "schema": { "$ref": "#/entities/Counselor" },
+      "description": "Koleksi data Guru BK dan pembagian kelas ampuan."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Koleksi biodata siswa dan status Sekretaris Kelas."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Koleksi akun terpadu Sapa BK."
+    },
+    "/chats/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Koleksi thread konseling privat real-time."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Koleksi presensi harian per tanggal dan siswa."
+    },
+    "/guidance_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/GuidanceSession" },
+      "description": "Koleksi agenda bimbingan klasikal dan panggilan siswa."
+    },
+    "/bk_services/{serviceId}": {
+      "schema": { "$ref": "#/entities/BkServiceRecord" },
+      "description": "Koleksi pelaksanaan 12 jenis layanan BK menyeluruh dan individu."
+    },
+    "/bk_journals/{journalId}": {
+      "schema": { "$ref": "#/entities/BkJournalEntry" },
+      "description": "Koleksi jurnal harian Guru BK beserta daftar presensi siswa per pertemuan."
+    },
+    "/guestbook/{entryId}": {
+      "schema": { "$ref": "#/entities/GuestbookEntry" },
+      "description": "Koleksi buku tamu digital."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Koleksi log aktivitas operasional real-time."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Pengaturan aplikasi, kop surat, orientasi cetak, dan studio tanda tangan."
+    },
+    "/test/{testId}": {
+      "schema": { "$ref": "#/entities/ConnectionTest" },
+      "description": "Dokumen uji koneksi Firestore."
+    }
+  }
+}
