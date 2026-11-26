@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  BarChart3,
   ClipboardCheck,
   Database,
   Eye,
@@ -23,6 +24,7 @@ interface LoginViewProps {
   cloudConfig: CloudConfig;
   onAuthenticated: (user: UserAccount, token: string) => void;
   onOpenGuestbook: () => void;
+  onOpenPublicDisplay: () => void;
   onOpenCloudConfig: () => void;
 }
 
@@ -31,6 +33,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   cloudConfig,
   onAuthenticated,
   onOpenGuestbook,
+  onOpenPublicDisplay,
   onOpenCloudConfig,
 }) => {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -148,7 +151,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
     !authStatus.usingEnvAdmin;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#062463] via-[#0a369d] to-[#0f52ba] px-4 py-8">
+    <div className="relative flex min-h-screen items-center justify-center bg-gradient-to-br from-[#062463] via-[#0a369d] to-[#0f52ba] px-4 py-14 sm:py-8">
+      {/* Top-Right Public Display Corner Action */}
+      <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onOpenPublicDisplay}
+          className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/15 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-xs transition-colors hover:bg-white/25 whitespace-nowrap shrink-0"
+        >
+          <BarChart3 className="h-4 w-4" />
+          <span>Display Publik</span>
+        </button>
+      </div>
+
       <div className="w-full max-w-[450px] overflow-hidden rounded-2xl bg-white shadow-2xl">
         {/* Header */}
         <div className="relative bg-gradient-to-br from-[#073795] via-[#0f52ba] to-[#1761dd] px-6 pt-9 pb-7 text-center text-white">
@@ -431,7 +446,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </form>
           )}
 
-          <div className="mt-4 border-t border-slate-100 pt-4">
+          <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4">
             <button
               type="button"
               onClick={onOpenGuestbook}
@@ -439,6 +454,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
             >
               <ClipboardCheck className="h-4 w-4 text-[#0f52ba]" />
               Buku Tamu Digital & Scan QR Check-In
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenPublicDisplay}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-[#f4f7fe] px-4 py-2.5 text-xs font-semibold text-[#0a369d] transition-colors hover:bg-blue-50"
+            >
+              <BarChart3 className="h-4 w-4 text-[#0f52ba]" />
+              Display Publik & Statistik Kondisi Anak
             </button>
           </div>
         </div>

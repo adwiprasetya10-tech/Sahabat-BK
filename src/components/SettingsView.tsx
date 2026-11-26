@@ -1554,7 +1554,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }
             }}
             placeholder="Tambah nama kelas baru (contoh: X-5, XI IPA 1, XII-4)..."
-            className="min-w-[240px] flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs sm:min-w-[240px] sm:flex-1"
           />
           <button
             type="button"

@@ -590,7 +590,28 @@ export const StudentsManagementView: React.FC<StudentsManagementViewProps> = ({
                   <td className="px-3 py-2.5 font-mono tabular-nums text-slate-600 whitespace-nowrap">
                     {s.noHp}
                   </td>
-                  <td className="px-3 py-2.5 text-slate-700">{s.guruBk}</td>
+                  <td className="px-3 py-2.5 text-slate-700">
+                    {(() => {
+                      const matchedCounselor = db.counselors.find(
+                        (c) =>
+                          c.nama.trim().toLowerCase() ===
+                          (s.guruBk || '').trim().toLowerCase()
+                      );
+                      return matchedCounselor ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenBio({ kind: 'counselor', id: matchedCounselor.id })
+                          }
+                          className="text-left font-medium text-teal-800 hover:underline"
+                        >
+                          {s.guruBk}
+                        </button>
+                      ) : (
+                        s.guruBk
+                      );
+                    })()}
+                  </td>
                   <td className="px-3 py-2.5 font-medium text-slate-700">{s.status}</td>
                   {isAdmin && (
                     <td className="px-3 py-2.5 text-right whitespace-nowrap">

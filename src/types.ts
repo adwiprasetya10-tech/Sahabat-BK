@@ -357,6 +357,25 @@ export interface PrintVisibilityOptions {
 
 export type ReportDateMode = 'auto' | 'manual';
 
+export interface PrintReportDefaults {
+  scope?: 'CLASS' | 'INDIVIDUAL';
+  classFilter?: string;
+  reportType?:
+    | 'ALL'
+    | 'BK_SERVICES'
+    | 'JOURNAL'
+    | 'COUNSELING'
+    | 'ATTENDANCE'
+    | 'GUESTBOOK'
+    | 'GUIDANCE';
+  bidangFilter?: 'ALL' | BkServiceField;
+  jenisFilter?: 'ALL' | BkServiceType;
+  signerMode?: string;
+  includeNarrative?: boolean;
+  includeAttendanceChart?: boolean;
+  aiStyle?: 'formal' | 'ringkas' | 'evaluatif';
+}
+
 export interface AppSettings {
   appName: string;
   appSubtitle: string;
@@ -376,6 +395,7 @@ export interface AppSettings {
   printOrientation?: PrintOrientation;
   printPaperSize?: PrintPaperSize;
   printVisibility?: PrintVisibilityOptions;
+  printReportDefaults?: PrintReportDefaults;
   signatureLayout?: SignatureLayoutConfig;
   classes?: string[];
 }

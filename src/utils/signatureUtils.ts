@@ -1,4 +1,4 @@
-import {
+import type {
   AppSettings,
   Counselor,
   PrintVisibilityOptions,
@@ -6,7 +6,7 @@ import {
   SignatureLayoutConfig,
   SignatureLine,
   UserAccount,
-} from '../types';
+} from '../types.ts';
 
 const INDONESIAN_MONTHS = [
   'Januari',

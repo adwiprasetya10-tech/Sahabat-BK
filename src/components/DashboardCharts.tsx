@@ -25,12 +25,15 @@ export const AttendanceTrendCard: React.FC<{
   trendPoints: AttendanceTrendPoint[];
   title?: string;
   subtitle?: string;
+  variant?: 'default' | 'vibrant';
 }> = ({
   trendPoints,
   title = 'Tren Kehadiran Harian',
   subtitle = 'Persentase kehadiran per tanggal pertemuan',
+  variant = 'default',
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const isVibrant = variant === 'vibrant';
 
   const chart = useMemo(() => {
     const width = 460;
@@ -83,15 +86,31 @@ export const AttendanceTrendCard: React.FC<{
   const activePt = activeIdx !== null ? chart.pts[activeIdx] : null;
 
   return (
-    <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-[#fbfcfe] p-4">
+    <div
+      className={`flex h-full flex-col justify-between rounded-2xl p-5 ${
+        isVibrant
+          ? 'border border-slate-100 bg-white shadow-[0_10px_30px_-12px_rgba(79,70,229,0.12)]'
+          : 'border border-slate-200/80 bg-[#fbfcfe]'
+      }`}
+    >
       <div className="flex items-center justify-between gap-2 pb-2">
         <div>
           <h4 className="font-display text-sm font-bold text-slate-900">{title}</h4>
           <p className="text-[11px] text-slate-500">{subtitle}</p>
         </div>
         {activePt && (
-          <div className="rounded-xl border border-blue-100 bg-white px-2.5 py-1 text-right shadow-2xs">
-            <div className="font-mono text-xs font-bold text-[#0f52ba] tabular-nums">
+          <div
+            className={`rounded-xl px-3 py-1.5 text-right ${
+              isVibrant
+                ? 'bg-gradient-to-r from-violet-50 to-pink-50 border border-violet-100'
+                : 'border border-blue-100 bg-white shadow-2xs'
+            }`}
+          >
+            <div
+              className={`font-mono text-xs font-bold tabular-nums ${
+                isVibrant ? 'text-violet-700' : 'text-[#0f52ba]'
+              }`}
+            >
               {activePt.pct}%
             </div>
             <div className="text-[10px] font-medium text-slate-500 whitespace-nowrap">
@@ -117,6 +136,16 @@ export const AttendanceTrendCard: React.FC<{
               <linearGradient id="bkTrendFill" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#1d63dc" stopOpacity="0.24" />
                 <stop offset="100%" stopColor="#1d63dc" stopOpacity="0.01" />
+              </linearGradient>
+              <linearGradient id="bkTrendVibrantFill" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#8b5cf6" stopOpacity="0.30" />
+                <stop offset="55%" stopColor="#ec4899" stopOpacity="0.20" />
+                <stop offset="100%" stopColor="#fb923c" stopOpacity="0.04" />
+              </linearGradient>
+              <linearGradient id="bkTrendVibrantStroke" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#7c3aed" />
+                <stop offset="55%" stopColor="#ec4899" />
+                <stop offset="100%" stopColor="#f97316" />
               </linearGradient>
             </defs>
 
@@ -149,15 +178,20 @@ export const AttendanceTrendCard: React.FC<{
             })}
 
             {/* Area Fill */}
-            {chart.pts.length > 1 && <path d={chart.areaPath} fill="url(#bkTrendFill)" />}
+            {chart.pts.length > 1 && (
+              <path
+                d={chart.areaPath}
+                fill={isVibrant ? 'url(#bkTrendVibrantFill)' : 'url(#bkTrendFill)'}
+              />
+            )}
 
             {/* Smooth Line */}
             {chart.pts.length > 1 && (
               <path
                 d={chart.linePath}
                 fill="none"
-                stroke="#0f52ba"
-                strokeWidth="2.5"
+                stroke={isVibrant ? 'url(#bkTrendVibrantStroke)' : '#0f52ba'}
+                strokeWidth="2.8"
                 strokeLinecap="round"
               />
             )}
@@ -169,7 +203,7 @@ export const AttendanceTrendCard: React.FC<{
                 y1={activePt.y}
                 x2={activePt.x}
                 y2={chart.padTop + chart.innerH}
-                stroke="#93c5fd"
+                stroke={isVibrant ? '#c4b5fd' : '#93c5fd'}
                 strokeDasharray="3 3"
                 strokeWidth="1.2"
               />
@@ -197,7 +231,7 @@ export const AttendanceTrendCard: React.FC<{
                       y={chart.height - 8}
                       textAnchor="middle"
                       fontSize="10"
-                      fill={isSelected ? '#0f52ba' : '#64748b'}
+                      fill={isSelected ? (isVibrant ? '#7c3aed' : '#0f52ba') : '#64748b'}
                       fontWeight={isSelected ? '700' : '500'}
                     >
                       {pt.label}
@@ -211,8 +245,8 @@ export const AttendanceTrendCard: React.FC<{
                     cx={pt.x}
                     cy={pt.y}
                     r={isSelected ? 5.5 : 3.5}
-                    fill={isSelected ? '#0f52ba' : '#ffffff'}
-                    stroke="#0f52ba"
+                    fill={isSelected ? (isVibrant ? '#7c3aed' : '#0f52ba') : '#ffffff'}
+                    stroke={isVibrant ? '#ec4899' : '#0f52ba'}
                     strokeWidth={isSelected ? 2.5 : 2}
                   />
                 </g>
@@ -228,8 +262,10 @@ export const AttendanceTrendCard: React.FC<{
 export const DonutOverviewCard: React.FC<{
   donutData: DonutSliceDatum[];
   title?: string;
-}> = ({ donutData, title = 'Distribusi Layanan BK' }) => {
+  variant?: 'default' | 'vibrant';
+}> = ({ donutData, title = 'Distribusi Layanan BK', variant = 'default' }) => {
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
+  const isVibrant = variant === 'vibrant';
   const totalDonut = donutData.reduce((acc, item) => acc + item.value, 0);
   const safeTotal = totalDonut || 1;
 
@@ -237,7 +273,7 @@ export const DonutOverviewCard: React.FC<{
   const cx = size / 2;
   const cy = size / 2;
   const radius = 54;
-  const strokeWidth = 22;
+  const strokeWidth = isVibrant ? 20 : 22;
   const circumference = 2 * Math.PI * radius;
 
   let cumulativeFraction = 0;
@@ -255,7 +291,13 @@ export const DonutOverviewCard: React.FC<{
   });
 
   return (
-    <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-[#fbfcfe] p-4">
+    <div
+      className={`flex flex-col justify-between rounded-2xl p-5 ${
+        isVibrant
+          ? 'border border-slate-100 bg-white shadow-[0_10px_30px_-12px_rgba(79,70,229,0.12)]'
+          : 'border border-slate-200/80 bg-[#fbfcfe]'
+      }`}
+    >
       <div className="pb-2">
         <h4 className="font-display text-sm font-bold text-slate-900">{title}</h4>
       </div>
@@ -273,7 +315,7 @@ export const DonutOverviewCard: React.FC<{
               cy={cy}
               r={radius}
               fill="none"
-              stroke="#e8eefb"
+              stroke={isVibrant ? '#f1f5f9' : '#e8eefb'}
               strokeWidth={strokeWidth}
             />
             {totalDonut > 0 &&
@@ -286,6 +328,7 @@ export const DonutOverviewCard: React.FC<{
                   fill="none"
                   stroke={seg.color}
                   strokeWidth={hoveredSlice === seg.label ? strokeWidth + 3 : strokeWidth}
+                  strokeLinecap={isVibrant ? 'round' : 'butt'}
                   strokeDasharray={`${seg.dashLength} ${circumference}`}
                   strokeDashoffset={seg.dashOffset}
                   className="cursor-pointer transition-all duration-200"
@@ -384,22 +427,39 @@ export const ClassProgressCard: React.FC<{
   );
 };
 
+const VIBRANT_BAR_GRADIENTS = [
+  'linear-gradient(180deg, #8b5cf6 0%, #6366f1 100%)',
+  'linear-gradient(180deg, #38bdf8 0%, #2563eb 100%)',
+  'linear-gradient(180deg, #fb7185 0%, #e11d48 100%)',
+  'linear-gradient(180deg, #fbbf24 0%, #f97316 100%)',
+  'linear-gradient(180deg, #34d399 0%, #059669 100%)',
+  'linear-gradient(180deg, #c084fc 0%, #9333ea 100%)',
+];
+
 export const BarActivityCard: React.FC<{
   classData: ClassBarDatum[];
-}> = ({ classData }) => {
+  variant?: 'default' | 'vibrant';
+}> = ({ classData, variant = 'default' }) => {
   const [barMetric, setBarMetric] = useState<'attendance' | 'students'>('attendance');
   const [hoveredClass, setHoveredClass] = useState<string | null>(null);
+  const isVibrant = variant === 'vibrant';
   const maxStudents = Math.max(10, ...classData.map((d) => d.activeStudents));
   const activeBarDatum = hoveredClass
     ? classData.find((d) => d.kelas === hoveredClass)
     : null;
 
   return (
-    <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
+    <div
+      className={`h-full rounded-2xl p-5 ${
+        isVibrant
+          ? 'border border-slate-100 bg-white shadow-[0_10px_30px_-12px_rgba(79,70,229,0.12)]'
+          : 'border border-slate-200/80 bg-white shadow-[0_2px_12px_rgba(15,23,42,0.03)]'
+      }`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
         <div>
           <h3 className="font-display text-sm font-bold text-slate-900">
-            Statistik Kehadiran & Siswa Aktif per Kelas
+            Statistik Kehadiran &amp; Siswa Aktif per Kelas
           </h3>
           <p className="mt-0.5 text-xs text-slate-500">
             {activeBarDatum
@@ -414,7 +474,9 @@ export const BarActivityCard: React.FC<{
             onClick={() => setBarMetric('attendance')}
             className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
               barMetric === 'attendance'
-                ? 'bg-white text-slate-900 shadow-xs'
+                ? isVibrant
+                  ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-xs'
+                  : 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -425,7 +487,9 @@ export const BarActivityCard: React.FC<{
             onClick={() => setBarMetric('students')}
             className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
               barMetric === 'students'
-                ? 'bg-white text-slate-900 shadow-xs'
+                ? isVibrant
+                  ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-xs'
+                  : 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -434,12 +498,15 @@ export const BarActivityCard: React.FC<{
         </div>
       </div>
 
-      <div className="flex h-52 items-end gap-2 sm:gap-3">
-        {classData.map((d) => {
+      <div className="flex h-52 items-end gap-2 sm:gap-3 overflow-x-auto pb-1">
+        {classData.map((d, idx) => {
           const value = barMetric === 'attendance' ? d.attendancePct : d.activeStudents;
           const maxVal = barMetric === 'attendance' ? 100 : maxStudents;
           const heightPct = Math.max(10, Math.round((value / maxVal) * 100));
           const color = CLASS_COLORS[d.kelas] || '#0f52ba';
+          const barBg = isVibrant
+            ? VIBRANT_BAR_GRADIENTS[idx % VIBRANT_BAR_GRADIENTS.length]
+            : color;
           const isHovered = hoveredClass === d.kelas;
 
           return (
@@ -447,16 +514,20 @@ export const BarActivityCard: React.FC<{
               key={d.kelas}
               onMouseEnter={() => setHoveredClass(d.kelas)}
               onMouseLeave={() => setHoveredClass(null)}
-              className="flex h-full flex-1 flex-col items-center justify-end gap-1.5"
+              className="flex h-full min-w-[38px] flex-1 flex-col items-center justify-end gap-1.5"
             >
               <span className="font-mono text-[11px] font-semibold text-slate-700 tabular-nums">
                 {barMetric === 'attendance' ? `${d.attendancePct}%` : d.activeStudents}
               </span>
-              <div className="flex h-36 w-full items-end justify-center rounded-lg bg-slate-50/80 px-1">
+              <div
+                className={`flex h-36 w-full items-end justify-center rounded-lg px-1 ${
+                  isVibrant ? 'bg-slate-50' : 'bg-slate-50/80'
+                }`}
+              >
                 <div
                   style={{
                     height: `${heightPct}%`,
-                    backgroundColor: color,
+                    background: barBg,
                     opacity: hoveredClass && !isHovered ? 0.5 : 1,
                   }}
                   className="w-full max-w-[30px] rounded-t-md transition-all duration-200"

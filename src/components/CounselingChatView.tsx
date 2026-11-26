@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
   Eraser,
   MessageSquarePlus,
@@ -67,6 +68,9 @@ export const CounselingChatView: React.FC<CounselingChatViewProps> = ({
 }) => {
   const [messageInput, setMessageInput] = useState('');
   const [searchThread, setSearchThread] = useState('');
+  const [mobilePane, setMobilePane] = useState<'list' | 'chat'>(
+    selectedThreadId ? 'chat' : 'list'
+  );
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null);
   const [confirmClearThreadId, setConfirmClearThreadId] = useState<string | null>(null);
@@ -189,9 +193,13 @@ export const CounselingChatView: React.FC<CounselingChatViewProps> = ({
   };
 
   return (
-    <div className="flex h-[calc(100vh-11rem)] min-h-[540px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white lg:flex-row">
+    <div className="flex h-[calc(100dvh-13.5rem)] min-h-[460px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white lg:h-[calc(100vh-11rem)] lg:min-h-[540px] lg:flex-row">
       {/* Left Thread List */}
-      <div className="flex w-full flex-col border-b border-slate-200 lg:w-80 lg:border-r lg:border-b-0">
+      <div
+        className={`w-full flex-1 flex-col border-b border-slate-200 lg:w-80 lg:flex-none lg:border-r lg:border-b-0 ${
+          mobilePane === 'chat' && activeThread ? 'hidden lg:flex' : 'flex'
+        }`}
+      >
         <div className="border-b border-slate-200 p-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-base font-semibold text-slate-900">
@@ -235,7 +243,10 @@ export const CounselingChatView: React.FC<CounselingChatViewProps> = ({
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => onSelectThread(t.id)}
+                  onClick={() => {
+                    onSelectThread(t.id);
+                    setMobilePane('chat');
+                  }}
                   className={`w-full px-4 py-3 text-left transition-colors ${
                     isSelected ? 'bg-teal-50/70' : 'hover:bg-slate-50'
                   }`}
@@ -264,7 +275,11 @@ export const CounselingChatView: React.FC<CounselingChatViewProps> = ({
       </div>
 
       {/* Right Active Conversation */}
-      <div className="flex flex-1 flex-col bg-slate-50/40">
+      <div
+        className={`min-w-0 flex-1 flex-col bg-slate-50/40 ${
+          mobilePane === 'list' && activeThread ? 'hidden lg:flex' : 'flex'
+        }`}
+      >
         {!activeThread ? (
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
             <p className="text-sm font-semibold text-slate-700">
@@ -276,36 +291,47 @@ export const CounselingChatView: React.FC<CounselingChatViewProps> = ({
           </div>
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5">
-              <div>
-                <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenBio({ kind: 'student', id: activeThread.studentId })
-                    }
-                    className="hover:text-teal-700 hover:underline"
-                  >
-                    {activeThread.studentName}
-                  </button>
-                  <span className="text-slate-400">·</span>
-                  <span className="text-xs font-medium text-slate-600">
-                    {activeThread.studentClass}
-                  </span>
-                  <span className="text-slate-400">↔</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenBio({ kind: 'counselor', id: activeThread.counselorId })
-                    }
-                    className="text-xs font-semibold text-teal-800 hover:underline"
-                  >
-                    {activeThread.counselorName}
-                  </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3.5 py-3 sm:px-5 sm:py-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setMobilePane('list')}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 lg:hidden"
+                  aria-label="Kembali ke daftar percakapan"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Daftar</span>
+                </button>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-bold text-slate-900">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenBio({ kind: 'student', id: activeThread.studentId })
+                      }
+                      className="truncate hover:text-teal-700 hover:underline"
+                    >
+                      {activeThread.studentName}
+                    </button>
+                    <span className="text-slate-400">·</span>
+                    <span className="text-xs font-medium text-slate-600">
+                      {activeThread.studentClass}
+                    </span>
+                    <span className="text-slate-400">↔</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenBio({ kind: 'counselor', id: activeThread.counselorId })
+                      }
+                      className="truncate text-xs font-semibold text-teal-800 hover:underline"
+                    >
+                      {activeThread.counselorName}
+                    </button>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs">
+                    Layanan: {activeThread.category} · Status: {activeThread.status}
+                  </p>
                 </div>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Layanan: {activeThread.category} · Status: {activeThread.status}
-                </p>
               </div>
 
               {isStaff && (
@@ -475,7 +501,7 @@ export const CounselingChatView: React.FC<CounselingChatViewProps> = ({
                         )}
                       </div>
                       <div
-                        className={`max-w-[78%] rounded-xl px-4 py-2.5 text-sm leading-relaxed ${
+                        className={`max-w-[88%] rounded-xl px-3.5 py-2 text-xs leading-relaxed sm:max-w-[78%] sm:px-4 sm:py-2.5 sm:text-sm ${
                           isMine
                             ? 'bg-teal-700 text-white'
                             : 'border border-slate-200 bg-white text-slate-800'

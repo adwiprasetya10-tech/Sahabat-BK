@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BarChart3,
+  Check,
   Download,
   FileSpreadsheet,
   FileText,
   Loader2,
   Printer,
+  Save,
   Search,
   Sparkles,
   Trash2,
@@ -21,11 +24,13 @@ import {
 } from '../utils/birthDateUtils';
 import { ResilientImage } from './ResilientImage';
 import {
+  AppSettings,
   AttendanceCode,
   BkServiceField,
   BkServiceType,
   PrintOrientation,
   PrintPaperSize,
+  PrintReportDefaults,
   PrintVisibilityOptions,
   ReportDateMode,
   SapaBkDatabase,
@@ -53,6 +58,11 @@ import {
   resolvePrintVisibility,
   resolveReportDateText,
 } from '../utils/signatureUtils';
+import {
+  buildLast30DaysAttendanceSummary,
+  renderMonthlyAttendanceChartToDataUrl,
+} from '../utils/attendanceAnalyticsUtils';
+import { MonthlyAttendanceReportChart } from './MonthlyAttendanceReportChart';
 import { SignatureStudioCanvas } from './SignatureStudioCanvas';
 import { buildPerwalianReportRows } from './StudentPerwalianSections';
 
@@ -71,6 +81,7 @@ interface PrintReportsViewProps {
   initialStudentId?: string | null;
   initialReportType?: ReportType;
   initialChatThreadId?: string | null;
+  onSavePrintSettings?: (nextSettings: AppSettings) => void;
 }
 
 type ReportScope = 'CLASS' | 'INDIVIDUAL';
@@ -97,7 +108,31 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
   initialStudentId,
   initialReportType,
   initialChatThreadId,
+  onSavePrintSettings,
 }) => {
+  const localPrefsKey = `sapabk_print_prefs_${currentUser.id}`;
+  const savedLocalPrefs = useMemo(() => {
+    try {
+      const raw = localStorage.getItem(localPrefsKey);
+      if (!raw) return null;
+      return JSON.parse(raw) as {
+        paperSize?: PrintPaperSize;
+        orientation?: PrintOrientation;
+        visibility?: PrintVisibilityOptions;
+        reportDateMode?: ReportDateMode;
+        customReportDateText?: string;
+        defaults?: PrintReportDefaults;
+      };
+    } catch {
+      return null;
+    }
+  }, [localPrefsKey]);
+
+  const savedDefaults: PrintReportDefaults = useMemo(
+    () => db.settings.printReportDefaults || savedLocalPrefs?.defaults || {},
+    [db.settings.printReportDefaults, savedLocalPrefs]
+  );
+
   const schoolClasses = useMemo(() => getSchoolClasses(db.settings), [db.settings]);
   const allowedClasses = useMemo(() => {
     if (
@@ -110,9 +145,20 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
   }, [currentUser, schoolClasses]);
 
   const [scope, setScope] = useState<ReportScope>(
-    initialStudentId ? 'INDIVIDUAL' : 'CLASS'
+    initialStudentId
+      ? 'INDIVIDUAL'
+      : initialChatThreadId
+      ? 'CLASS'
+      : savedDefaults.scope || 'CLASS'
   );
-  const [classFilter, setClassFilter] = useState<string>('ALL');
+  const [classFilter, setClassFilter] = useState<string>(() => {
+    if (initialStudentId) return 'ALL';
+    const savedCls = savedDefaults.classFilter;
+    if (savedCls && (savedCls === 'ALL' || allowedClasses.includes(savedCls))) {
+      return savedCls;
+    }
+    return 'ALL';
+  });
   const [studentSearch, setStudentSearch] = useState<string>('');
   const [selectedStudentId, setSelectedStudentId] = useState<string>(() => {
     if (initialStudentId) return initialStudentId;
@@ -120,35 +166,60 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
     return first?.id || db.students[0]?.id || '';
   });
   const [reportType, setReportType] = useState<ReportType>(
-    initialReportType || 'ALL'
+    initialReportType ||
+      (initialChatThreadId ? 'COUNSELING' : savedDefaults.reportType || 'ALL')
   );
   const [selectedChatThreadId, setSelectedChatThreadId] = useState<string>(
     initialChatThreadId || 'ALL'
   );
   const [orientation, setOrientation] = useState<PrintOrientation>(
-    db.settings.printOrientation || 'portrait'
+    db.settings.printOrientation || savedLocalPrefs?.orientation || 'portrait'
   );
   const [paperSize, setPaperSize] = useState<PrintPaperSize>(() =>
-    resolvePaperSize(db.settings)
+    db.settings.printPaperSize
+      ? resolvePaperSize(db.settings)
+      : savedLocalPrefs?.paperSize || resolvePaperSize(db.settings)
   );
   const [visibility, setVisibility] = useState<PrintVisibilityOptions>(() =>
-    resolvePrintVisibility(db.settings)
+    db.settings.printVisibility
+      ? resolvePrintVisibility(db.settings)
+      : savedLocalPrefs?.visibility || resolvePrintVisibility(db.settings)
   );
-  const [bidangFilter, setBidangFilter] = useState<'ALL' | BkServiceField>('ALL');
-  const [jenisFilter, setJenisFilter] = useState<'ALL' | BkServiceType>('ALL');
+  const [bidangFilter, setBidangFilter] = useState<'ALL' | BkServiceField>(
+    savedDefaults.bidangFilter || 'ALL'
+  );
+  const [jenisFilter, setJenisFilter] = useState<'ALL' | BkServiceType>(
+    savedDefaults.jenisFilter || 'ALL'
+  );
   const [narrativeText, setNarrativeText] = useState('');
-  const [includeNarrative, setIncludeNarrative] = useState(true);
-  const [aiStyle, setAiStyle] = useState<'formal' | 'ringkas' | 'evaluatif'>('formal');
+  const [includeNarrative, setIncludeNarrative] = useState(
+    savedDefaults.includeNarrative ?? true
+  );
+  const [includeAttendanceChart, setIncludeAttendanceChart] = useState(
+    savedDefaults.includeAttendanceChart ?? true
+  );
+  const [aiStyle, setAiStyle] = useState<'formal' | 'ringkas' | 'evaluatif'>(
+    savedDefaults.aiStyle || 'formal'
+  );
   const [aiInstruction, setAiInstruction] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
-  const [signerMode, setSignerMode] = useState<string>('ACTIVE_USER');
+  const [signerMode, setSignerMode] = useState<string>(
+    savedDefaults.signerMode || 'ACTIVE_USER'
+  );
   const [reportDateMode, setReportDateMode] = useState<ReportDateMode>(
-    db.settings.reportDateMode === 'manual' ? 'manual' : 'auto'
+    db.settings.reportDateMode === 'manual'
+      ? 'manual'
+      : savedLocalPrefs?.reportDateMode === 'manual'
+      ? 'manual'
+      : 'auto'
   );
   const [customReportDateText, setCustomReportDateText] = useState<string>(() =>
+    db.settings.signDate ||
+    savedLocalPrefs?.customReportDateText ||
     resolveReportDateText(db.settings)
   );
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setReportDateMode(
@@ -239,6 +310,34 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
     setVisibility(resolvePrintVisibility(db.settings));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibilitySignature]);
+
+  const defaultsSignature = JSON.stringify(db.settings.printReportDefaults || null);
+  useEffect(() => {
+    const defs = db.settings.printReportDefaults;
+    if (!defs) return;
+    if (!initialStudentId && !initialChatThreadId && defs.scope) {
+      setScope(defs.scope);
+    }
+    if (!initialStudentId && defs.classFilter) {
+      if (defs.classFilter === 'ALL' || allowedClasses.includes(defs.classFilter)) {
+        setClassFilter(defs.classFilter);
+      }
+    }
+    if (!initialReportType && !initialChatThreadId && defs.reportType) {
+      setReportType(defs.reportType);
+    }
+    if (defs.bidangFilter) setBidangFilter(defs.bidangFilter);
+    if (defs.jenisFilter) setJenisFilter(defs.jenisFilter);
+    if (defs.signerMode) setSignerMode(defs.signerMode);
+    if (typeof defs.includeNarrative === 'boolean') {
+      setIncludeNarrative(defs.includeNarrative);
+    }
+    if (typeof defs.includeAttendanceChart === 'boolean') {
+      setIncludeAttendanceChart(defs.includeAttendanceChart);
+    }
+    if (defs.aiStyle) setAiStyle(defs.aiStyle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultsSignature]);
 
   useEffect(() => {
     if (initialStudentId) {
@@ -587,7 +686,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
       const students = db.students.filter((s) => matchClass(s.kelas));
       result.push({
         title: 'Laporan Rekap Kehadiran Siswa',
-        headers: ['No', 'NIS', 'Nama Siswa', 'Kelas', 'H', 'S', 'I', 'A', 'D', 'Kehadiran (%)'],
+        headers: ['No', 'NIS', 'NISN', 'Nama Siswa', 'Kelas', 'H', 'S', 'I', 'A', 'D', 'Kehadiran (%)'],
         rows: students.map((stu, idx) => {
           const recs = db.attendance.filter((a) => a.studentId === stu.id);
           const counts: Record<AttendanceCode, number> = { H: 0, S: 0, I: 0, A: 0, D: 0 };
@@ -599,6 +698,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
           return [
             idx + 1,
             stu.nis,
+            stu.nisn || '-',
             stu.nama,
             stu.kelas,
             counts.H,
@@ -799,6 +899,120 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
   const activeNarrative =
     includeNarrative && narrativeText.trim() ? narrativeText.trim() : undefined;
 
+  const monthlyAttendanceSummary = useMemo(
+    () =>
+      buildLast30DaysAttendanceSummary({
+        attendance: db.attendance,
+        students: db.students,
+        targetClasses: classFilter === 'ALL' ? allowedClasses : [classFilter],
+      }),
+    [db.attendance, db.students, classFilter, allowedClasses]
+  );
+
+  const showMonthlyAttendanceChart =
+    includeAttendanceChart &&
+    scope === 'CLASS' &&
+    (reportType === 'ALL' || reportType === 'ATTENDANCE');
+
+  const hasUnsavedPrintChanges = useMemo(() => {
+    const savedVis = resolvePrintVisibility(db.settings);
+    const savedPaper = resolvePaperSize(db.settings);
+    const savedOri = db.settings.printOrientation || 'portrait';
+    const savedDateMode: ReportDateMode =
+      db.settings.reportDateMode === 'manual' ? 'manual' : 'auto';
+    const savedDefs = db.settings.printReportDefaults || {};
+
+    return (
+      paperSize !== savedPaper ||
+      orientation !== savedOri ||
+      reportDateMode !== savedDateMode ||
+      (reportDateMode === 'manual' &&
+        customReportDateText.trim() !== (db.settings.signDate || '').trim()) ||
+      visibility.showKopSurat !== savedVis.showKopSurat ||
+      visibility.showLeftBlock !== savedVis.showLeftBlock ||
+      visibility.showRightBlock !== savedVis.showRightBlock ||
+      visibility.showSignatureImages !== savedVis.showSignatureImages ||
+      visibility.showStamp !== savedVis.showStamp ||
+      scope !== (savedDefs.scope || 'CLASS') ||
+      classFilter !== (savedDefs.classFilter || 'ALL') ||
+      reportType !== (savedDefs.reportType || 'ALL') ||
+      bidangFilter !== (savedDefs.bidangFilter || 'ALL') ||
+      jenisFilter !== (savedDefs.jenisFilter || 'ALL') ||
+      signerMode !== (savedDefs.signerMode || 'ACTIVE_USER') ||
+      includeNarrative !== (savedDefs.includeNarrative ?? true) ||
+      includeAttendanceChart !== (savedDefs.includeAttendanceChart ?? true) ||
+      aiStyle !== (savedDefs.aiStyle || 'formal')
+    );
+  }, [
+    db.settings,
+    paperSize,
+    orientation,
+    reportDateMode,
+    customReportDateText,
+    visibility,
+    scope,
+    classFilter,
+    reportType,
+    bidangFilter,
+    jenisFilter,
+    signerMode,
+    includeNarrative,
+    includeAttendanceChart,
+    aiStyle,
+  ]);
+
+  const handleSavePrintPreferences = () => {
+    const cleanDateText =
+      reportDateMode === 'manual'
+        ? customReportDateText.trim() || formatIndonesianDate(new Date())
+        : db.settings.signDate;
+
+    const nextDefaults: PrintReportDefaults = {
+      scope,
+      classFilter,
+      reportType,
+      bidangFilter,
+      jenisFilter,
+      signerMode,
+      includeNarrative,
+      includeAttendanceChart,
+      aiStyle,
+    };
+
+    try {
+      localStorage.setItem(
+        localPrefsKey,
+        JSON.stringify({
+          paperSize,
+          orientation,
+          visibility,
+          reportDateMode,
+          customReportDateText: cleanDateText,
+          defaults: nextDefaults,
+        })
+      );
+    } catch {
+      // ignore storage quota failures
+    }
+
+    if (onSavePrintSettings) {
+      onSavePrintSettings({
+        ...db.settings,
+        printPaperSize: paperSize,
+        printOrientation: orientation,
+        printVisibility: visibility,
+        reportDateMode,
+        signDate: cleanDateText,
+        printReportDefaults: nextDefaults,
+      });
+    }
+
+    setSaveNotice(
+      'Pengaturan cetak & laporan resmi berhasil disimpan dan akan otomatis diterapkan saat halaman ini dibuka kembali.'
+    );
+    window.setTimeout(() => setSaveNotice(null), 4000);
+  };
+
   const handleGenerateReportNarrative = async () => {
     setAiError(null);
     setAiLoading(true);
@@ -921,8 +1135,32 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                 Landscape (Mendatar)
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={handleSavePrintPreferences}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                hasUnsavedPrintChanges
+                  ? 'bg-emerald-600 text-white shadow-xs hover:bg-emerald-700'
+                  : 'border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+              }`}
+              title="Simpan ukuran kertas, orientasi, elemen cetak, tanggal laporan, penanda tangan, dan filter default"
+            >
+              {saveNotice ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              <span>{saveNotice ? 'Tersimpan' : 'Simpan Pengaturan'}</span>
+            </button>
           </div>
         </div>
+
+        {saveNotice && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+            {saveNotice}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
           <select
@@ -947,14 +1185,14 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                   value={studentSearch}
                   onChange={(e) => setStudentSearch(e.target.value)}
                   placeholder="Cari nama / NIS siswa..."
-                  className="w-48 rounded-lg border border-slate-300 py-2 pr-3 pl-8 text-xs text-slate-900"
+                  className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-8 text-xs text-slate-900 sm:w-48"
                 />
               </div>
 
               <select
                 value={selectedStudent?.id || ''}
                 onChange={(e) => setSelectedStudentId(e.target.value)}
-                className="min-w-[230px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 sm:w-auto sm:min-w-[230px]"
               >
                 {candidateStudents.length === 0 ? (
                   <option value="">Tidak ada siswa ditemukan</option>
@@ -972,7 +1210,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
           <select
             value={reportType}
             onChange={(e) => setReportType(e.target.value as ReportType)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 sm:w-auto"
           >
             <option value="ALL">Semua Laporan Sekaligus</option>
             <option value="BK_SERVICES">Layanan-Layanan BK (12 Layanan)</option>
@@ -988,7 +1226,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
               value={selectedChatThreadId}
               onChange={(e) => setSelectedChatThreadId(e.target.value)}
               aria-label="Filter Sesi Chat Konseling"
-              className="max-w-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 sm:max-w-xs"
             >
               <option value="ALL">Semua Sesi Percakapan Chat</option>
               {db.chats
@@ -1079,6 +1317,24 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
               </label>
             );
           })}
+
+          <label
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+              includeAttendanceChart
+                ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+            }`}
+            title="Tampilkan ringkasan grafik tren kehadiran 30 hari terakhir pada Laporan Rekapitulasi / Terpadu"
+          >
+            <input
+              type="checkbox"
+              checked={includeAttendanceChart}
+              onChange={(e) => setIncludeAttendanceChart(e.target.checked)}
+              className="accent-indigo-600"
+            />
+            <BarChart3 className="h-3.5 w-3.5" />
+            Grafik Kehadiran 30 Hari
+          </label>
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5">
@@ -1199,7 +1455,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
               value={aiInstruction}
               onChange={(e) => setAiInstruction(e.target.value)}
               placeholder="Catatan tambahan untuk AI (opsional, misal: soroti kehadiran & bimbingan karir)..."
-              className="min-w-[240px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 sm:min-w-[240px] sm:flex-1"
             />
 
             <button
@@ -1247,18 +1503,22 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
       <style>{`@media print { @page { size: ${PAPER_SIZE_META[paperSize].cssSize} ${orientation}; margin: 12mm; } }`}</style>
 
       {/* Export Action Buttons */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3.5">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3.5 sm:px-5">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={handlePrint}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+            className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 sm:w-auto"
           >
             <Printer className="h-4 w-4" /> Cetak ({PAPER_SIZE_META[paperSize].shortLabel} · {orientation === 'landscape' ? 'Landscape' : 'Portrait'})
           </button>
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              const chartImg = showMonthlyAttendanceChart
+                ? renderMonthlyAttendanceChartToDataUrl(monthlyAttendanceSummary) ||
+                  undefined
+                : undefined;
               void exportSectionsToPdf(
                 fileSlug,
                 reportTitleMap[reportType],
@@ -1268,23 +1528,28 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                 orientation,
                 visibility,
                 paperSize,
-                activeNarrative
-              )
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                activeNarrative,
+                chartImg
+              );
+            }}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
           >
             <FileText className="h-4 w-4 text-rose-700" /> Ekspor PDF
           </button>
           <button
             type="button"
             onClick={() => exportSectionsToExcel(fileSlug, sections)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
           >
             <FileSpreadsheet className="h-4 w-4 text-emerald-700" /> Ekspor XLS
           </button>
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              const chartImg = showMonthlyAttendanceChart
+                ? renderMonthlyAttendanceChartToDataUrl(monthlyAttendanceSummary) ||
+                  undefined
+                : undefined;
               void exportSectionsToWord(
                 fileSlug,
                 reportTitleMap[reportType],
@@ -1294,17 +1559,18 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                 orientation,
                 visibility,
                 paperSize,
-                activeNarrative
-              )
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                activeNarrative,
+                chartImg
+              );
+            }}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
           >
             <FileText className="h-4 w-4 text-blue-700" /> Ekspor Word (.docx)
           </button>
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
           >
             <Download className="h-4 w-4 text-slate-600" /> Ekspor CSV
           </button>
@@ -1317,7 +1583,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
 
       {/* Official Print Preview Sheet */}
       <div
-        className={`print-sheet mx-auto rounded-xl border border-slate-200 bg-white p-8 shadow-xs transition-all ${
+        className={`print-sheet mx-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition-all sm:p-8 ${
           orientation === 'landscape'
             ? 'max-w-6xl'
             : paperSize === 'A5'
@@ -1329,19 +1595,19 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
       >
         {/* Kop Surat */}
         {visibility.showKopSurat && (
-          <div className="flex items-center justify-between gap-4 border-b-4 border-double border-slate-900 pb-4">
+          <div className="flex items-center justify-between gap-2 border-b-4 border-double border-slate-900 pb-3 sm:gap-4 sm:pb-4">
             {db.settings.kopLogoLeft ? (
               <ResilientImage
                 src={db.settings.kopLogoLeft}
                 alt="Logo Kiri Kop Surat"
                 hideOnError
-                className="h-20 w-20 shrink-0 object-contain"
+                className="h-12 w-12 shrink-0 object-contain sm:h-20 sm:w-20"
               />
             ) : (
-              <div className="h-20 w-20 shrink-0" />
+              <div className="h-12 w-12 shrink-0 sm:h-20 sm:w-20" />
             )}
 
-            <div className="flex-1 text-center">
+            <div className="min-w-0 flex-1 text-center">
               {db.settings.kopLines.map((line, idx) =>
                 line.text.trim() ? (
                   <div
@@ -1352,7 +1618,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                       fontWeight: line.bold ? 700 : 400,
                       fontStyle: line.italic ? 'italic' : 'normal',
                     }}
-                    className="leading-snug text-slate-900"
+                    className="leading-snug break-words text-slate-900"
                   >
                     {line.text}
                   </div>
@@ -1365,10 +1631,10 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                 src={db.settings.kopLogoRight}
                 alt="Logo Kanan Kop Surat"
                 hideOnError
-                className="h-20 w-20 shrink-0 object-contain"
+                className="h-12 w-12 shrink-0 object-contain sm:h-20 sm:w-20"
               />
             ) : (
-              <div className="h-20 w-20 shrink-0" />
+              <div className="h-12 w-12 shrink-0 sm:h-20 sm:w-20" />
             )}
           </div>
         )}
@@ -1389,6 +1655,14 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
             </div>
             {activeNarrative}
           </div>
+        )}
+
+        {/* Graphical 30-Day Monthly Attendance Performance Summary */}
+        {showMonthlyAttendanceChart && (
+          <MonthlyAttendanceReportChart
+            summary={monthlyAttendanceSummary}
+            activeClassFilter={classFilter}
+          />
         )}
 
         {/* Tables */}

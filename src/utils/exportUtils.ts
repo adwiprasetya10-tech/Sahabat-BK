@@ -56,6 +56,24 @@ function escapeCsvCell(val: string | number | boolean | null | undefined): strin
   return s;
 }
 
+function getPngAspectRatio(dataUrl: string): number {
+  try {
+    const base64 = dataUrl.split(',')[1] || '';
+    const binary = atob(base64.slice(0, 64));
+    if (binary.length >= 24) {
+      const bytes = new Uint8Array(24);
+      for (let i = 0; i < 24; i++) bytes[i] = binary.charCodeAt(i);
+      const view = new DataView(bytes.buffer);
+      const w = view.getUint32(16, false);
+      const h = view.getUint32(20, false);
+      if (w > 0 && h > 0) return h / w;
+    }
+  } catch {
+    // fallback aspect ratio
+  }
+  return 430 / 1200;
+}
+
 export function exportRowsToCsv(
   filename: string,
   headers: string[],
@@ -254,7 +272,8 @@ export async function exportSectionsToPdf(
   orientation?: PrintOrientation,
   visibility?: Partial<PrintVisibilityOptions>,
   paperSize?: PrintPaperSize,
-  narrativeText?: string
+  narrativeText?: string,
+  chartImageDataUrl?: string
 ): Promise<void> {
   const effectiveOrientation: PrintOrientation =
     orientation || settings.printOrientation || 'portrait';
@@ -372,6 +391,30 @@ export async function exportSectionsToPdf(
       cursorY += 2;
     }
     cursorY += 3;
+  }
+
+  if (chartImageDataUrl && chartImageDataUrl.startsWith('data:image/')) {
+    const chartW = pageWidth - marginX * 2;
+    const ratio = getPngAspectRatio(chartImageDataUrl);
+    let chartH = chartW * ratio;
+    const maxChartH = pageHeight - 38;
+    let renderW = chartW;
+    let renderX = marginX;
+    if (chartH > maxChartH) {
+      chartH = maxChartH;
+      renderW = chartH / ratio;
+      renderX = marginX + (chartW - renderW) / 2;
+    }
+    if (cursorY + chartH > pageHeight - 20) {
+      doc.addPage();
+      cursorY = 18;
+    }
+    try {
+      doc.addImage(chartImageDataUrl, 'PNG', renderX, cursorY, renderW, chartH);
+      cursorY += chartH + 6;
+    } catch {
+      // ignore unsupported chart image
+    }
   }
 
   sections.forEach((sec) => {
@@ -519,7 +562,8 @@ export async function exportSectionsToWord(
   orientation?: PrintOrientation,
   visibility?: Partial<PrintVisibilityOptions>,
   paperSize?: PrintPaperSize,
-  narrativeText?: string
+  narrativeText?: string,
+  chartImageDataUrl?: string
 ): Promise<void> {
   const effectiveOrientation: PrintOrientation =
     orientation || settings.printOrientation || 'portrait';
@@ -617,6 +661,36 @@ export async function exportSectionsToWord(
           })
         );
       });
+  }
+
+  if (chartImageDataUrl && chartImageDataUrl.startsWith('data:image/png')) {
+    try {
+      const base64 = chartImageDataUrl.split(',')[1] || '';
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const wMm = isLandscape ? paperSpec.heightMm : paperSpec.widthMm;
+      const mMm = wMm <= 165 ? 10 : 14;
+      const ratio = getPngAspectRatio(chartImageDataUrl);
+      const chartPxW = Math.round(((wMm - mMm * 2) / 25.4) * 96);
+      const chartPxH = Math.round(chartPxW * ratio);
+      children.push(
+        new Paragraph({
+          spacing: { before: 120, after: 160 },
+          children: [
+            new ImageRun({
+              type: 'png',
+              data: bytes,
+              transformation: { width: chartPxW, height: chartPxH },
+            }),
+          ],
+        })
+      );
+    } catch {
+      // ignore chart embed failure
+    }
   }
 
   sections.forEach((sec) => {

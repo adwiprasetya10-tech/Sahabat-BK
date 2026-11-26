@@ -1,4 +1,5 @@
 import { SapaBkDatabase, Student, UserAccount } from '../types';
+import type { PublicDisplayStats } from '../utils/publicStatsUtils';
 
 export interface AuthStatusResponse {
   adminConfigured: boolean;
@@ -228,4 +229,15 @@ export async function submitGuestbookToServer(
     body: JSON.stringify(entry),
   });
   await parseJsonOrThrow<{ ok: boolean }>(res);
+}
+
+export async function fetchPublicDisplayStats(): Promise<{
+  stats: PublicDisplayStats | null;
+  updatedAt: string | null;
+}> {
+  const res = await fetch('/api/public/stats');
+  return parseJsonOrThrow<{
+    stats: PublicDisplayStats | null;
+    updatedAt: string | null;
+  }>(res);
 }

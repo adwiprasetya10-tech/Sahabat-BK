@@ -8,6 +8,8 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import { promisify } from 'node:util';
 import { GoogleGenAI, Type } from '@google/genai';
+import { buildPublicDisplayStats } from './src/utils/publicStatsUtils.ts';
+import type { SapaBkDatabase } from './src/types.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -1455,6 +1457,19 @@ async function createApp() {
     res.status(201).json({ ok: true, entry });
   });
 
+  // Public anonymized statistics endpoint (no PII exposed)
+  app.get('/api/public/stats', (_req: Request, res: Response) => {
+    const env = loadServerDb();
+    if (!env.payload) {
+      res.json({ stats: null, updatedAt: null });
+      return;
+    }
+    const stats = buildPublicDisplayStats(
+      env.payload as unknown as Partial<SapaBkDatabase>
+    );
+    res.json({ stats, updatedAt: env.updatedAt });
+  });
+
   app.get('/api/image-proxy', async (req: Request, res: Response) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
     if (!rawUrl) {
@@ -1646,7 +1661,8 @@ async function createApp() {
     }
   );
 
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd =
+    process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

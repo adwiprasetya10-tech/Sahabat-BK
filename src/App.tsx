@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   Bell,
   BookOpen,
   CalendarCheck,
@@ -41,6 +42,7 @@ import { GuidanceSessionsView } from './components/GuidanceSessionsView';
 import { LoginView } from './components/LoginView';
 import { PrintReportsView, ReportType } from './components/PrintReportsView';
 import { ProfileView } from './components/ProfileView';
+import { PublicDisplayView } from './components/PublicDisplayView';
 import { SettingsView } from './components/SettingsView';
 import { StudentsManagementView } from './components/StudentsManagementView';
 import { TeacherJournalView } from './components/TeacherJournalView';
@@ -202,6 +204,7 @@ export default function App() {
   const [initialChatThreadId, setInitialChatThreadId] = useState<string | null>(null);
   const [bioTarget, setBioTarget] = useState<BioTarget | null>(null);
   const [showGuestbookModal, setShowGuestbookModal] = useState(false);
+  const [showPublicDisplay, setShowPublicDisplay] = useState(false);
   const [showCloudModal, setShowCloudModal] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -1975,12 +1978,23 @@ export default function App() {
           </span>
         </div>
       )}
-      {!currentUser ? (
+      {showPublicDisplay ? (
+        <PublicDisplayView
+          db={db}
+          currentUser={currentUser}
+          onClose={() => setShowPublicDisplay(false)}
+          onOpenGuestbook={() => setShowGuestbookModal(true)}
+        />
+      ) : !currentUser ? (
         <LoginView
           settings={db.settings}
           cloudConfig={cloudConfig}
-          onAuthenticated={handleAuthenticated}
+          onAuthenticated={(user, token) => {
+            setShowPublicDisplay(false);
+            handleAuthenticated(user, token);
+          }}
           onOpenGuestbook={() => setShowGuestbookModal(true)}
+          onOpenPublicDisplay={() => setShowPublicDisplay(true)}
           onOpenCloudConfig={() => setShowCloudModal(true)}
         />
       ) : (
@@ -2100,6 +2114,22 @@ export default function App() {
                     <X className="h-5 w-5" />
                   </button>
                 </div>
+                <div className="flex items-center gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3">
+                  <ResilientImage
+                    src={currentUserPhoto}
+                    alt={currentUser.name}
+                    fallbackName={currentUser.name}
+                    className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-bold text-slate-900">
+                      {currentUser.name}
+                    </div>
+                    <div className="truncate text-[11px] font-medium text-slate-500">
+                      {roleLabel}
+                    </div>
+                  </div>
+                </div>
                 <nav className="flex-1 space-y-1 overflow-y-auto p-3">
                   {allowedNavItems.map((item) => {
                     const Icon = item.icon;
@@ -2112,7 +2142,7 @@ export default function App() {
                           setActiveTab(item.id);
                           setMobileMenuOpen(false);
                         }}
-                        className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold ${
+                        className={`flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold ${
                           active
                             ? 'bg-[#0f52ba] text-white shadow-xs'
                             : 'text-slate-600 hover:bg-slate-50'
@@ -2135,7 +2165,7 @@ export default function App() {
                       setMobileMenuOpen(false);
                       handleLogout();
                     }}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700"
+                    className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700"
                   >
                     <LogOut className="h-3.5 w-3.5" /> Keluar
                   </button>
@@ -2146,29 +2176,29 @@ export default function App() {
 
           {/* Main Workspace */}
           <div className="flex min-w-0 flex-1 flex-col">
-            <header className="no-print sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200/80 bg-white px-4 py-3 sm:px-6">
-              <div className="flex items-center gap-3 min-w-0">
+            <header className="no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 border-b border-slate-200/80 bg-white px-3.5 py-2.5 sm:px-6 md:flex-nowrap md:gap-4 md:py-3">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
-                  className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden"
+                  className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
                   aria-label="Buka menu navigasi"
                 >
                   <Menu className="h-5 w-5" />
                 </button>
 
-                <div className="hidden min-w-0 sm:block">
-                  <div className="truncate font-display text-lg font-extrabold tracking-tight text-[#0a369d]">
+                <div className="min-w-0">
+                  <div className="truncate font-display text-sm font-extrabold tracking-tight text-[#0a369d] sm:text-lg">
                     {db.settings.appName}
                   </div>
-                  <div className="truncate text-[11px] font-medium text-slate-500">
+                  <div className="hidden truncate text-[11px] font-medium text-slate-500 sm:block">
                     {db.settings.appSubtitle}
                   </div>
                 </div>
               </div>
 
-              {/* Center Search Bar */}
-              <div className="relative w-full max-w-sm">
+              {/* Center Search Bar (Full width row on small phones, centered on tablet/desktop) */}
+              <div className="relative order-last w-full md:order-none md:w-auto md:flex-1 md:max-w-sm">
                 <input
                   type="text"
                   value={globalSearch}
@@ -2206,8 +2236,18 @@ export default function App() {
                 )}
               </div>
 
-              {/* Right Alerts, Messages, Profile & Logout */}
-              <div className="flex items-center gap-2.5 shrink-0 sm:gap-3.5">
+              {/* Right Alerts, Messages, Public Display, Profile & Logout */}
+              <div className="flex items-center gap-2 shrink-0 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowPublicDisplay(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-[#f4f7fe] px-2.5 py-1.5 text-xs font-semibold text-[#0a369d] transition-colors hover:bg-blue-50 whitespace-nowrap shrink-0"
+                  title="Buka Display Publik Statistik Kondisi Anak"
+                >
+                  <BarChart3 className="h-3.5 w-3.5 text-[#0f52ba]" />
+                  <span className="hidden sm:inline">Display Publik</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setActiveTab('bk_services')}
@@ -2270,7 +2310,7 @@ export default function App() {
               </div>
             </header>
 
-            <main className="flex-1 p-4 sm:p-6">
+            <main className="flex-1 p-3.5 sm:p-6">
               <div className="mx-auto max-w-[1280px]">
                 {syncError && (
                   <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
@@ -2487,6 +2527,9 @@ export default function App() {
                     initialStudentId={reportStudentId}
                     initialReportType={initialReportType}
                     initialChatThreadId={initialChatThreadId}
+                    onSavePrintSettings={(nextSettings: AppSettings) =>
+                      mutateDb((prev) => ({ ...prev, settings: nextSettings }))
+                    }
                   />
                 )}
 
@@ -2513,7 +2556,7 @@ export default function App() {
             </main>
 
             {/* Royal Blue Portal Footer Bar */}
-            <footer className="no-print bg-gradient-to-r from-[#073795] via-[#0f52ba] to-[#073795] px-6 py-3.5 text-xs text-blue-50">
+            <footer className="no-print bg-gradient-to-r from-[#073795] via-[#0f52ba] to-[#073795] px-4 pt-3.5 pb-20 text-xs text-blue-50 sm:px-6 lg:pb-3.5">
               <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                   <span className="inline-flex items-center gap-1.5 font-medium">
@@ -2539,6 +2582,56 @@ export default function App() {
                 </span>
               </div>
             </footer>
+
+            {/* Mobile & Tablet Bottom Quick Navigation Bar */}
+            <nav
+              aria-label="Navigasi cepat mobile"
+              className="no-print fixed right-0 bottom-0 left-0 z-30 flex items-stretch justify-around border-t border-slate-200 bg-white/95 px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden"
+            >
+              {allowedNavItems.slice(0, 4).map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                const shortLabel =
+                  item.id === 'dashboard'
+                    ? 'Beranda'
+                    : item.id === 'counseling'
+                    ? 'Konseling'
+                    : item.id === 'bk_services'
+                    ? 'Layanan'
+                    : item.id === 'attendance'
+                    ? 'Absensi'
+                    : item.id === 'bk_journal'
+                    ? 'Jurnal'
+                    : item.label.split(' ')[0];
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold transition-colors ${
+                      active
+                        ? 'text-[#0f52ba]'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <Icon
+                      className={`h-4.5 w-4.5 ${
+                        active ? 'text-[#0f52ba]' : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">{shortLabel}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold text-slate-500 hover:text-slate-800"
+              >
+                <Menu className="h-4.5 w-4.5 text-slate-400" />
+                <span>Menu</span>
+              </button>
+            </nav>
           </div>
         </div>
       )}
