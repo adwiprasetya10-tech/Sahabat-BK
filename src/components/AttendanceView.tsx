@@ -28,7 +28,13 @@ import {
   exportSectionsToWord,
 } from '../utils/exportUtils';
 import { PAPER_SIZE_LIST, resolvePaperSize } from '../utils/paperUtils';
-import { applyActiveUserToSettings } from '../utils/signatureUtils';
+import { applyActiveUserToSettings, getTodayIsoDate } from '../utils/signatureUtils';
+
+const normalizeClassKey = (value?: string): string =>
+  String(value || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
 
 interface AttendanceViewProps {
   db: SapaBkDatabase;
@@ -65,7 +71,20 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   onSaveMatrixAttendance,
   onOpenBio,
 }) => {
-  const schoolClasses = useMemo(() => getSchoolClasses(db.settings), [db.settings]);
+  const schoolClasses = useMemo(() => {
+    const base = getSchoolClasses(db.settings);
+    const seen = new Set(base.map((c) => normalizeClassKey(c)));
+    const extra: string[] = [];
+    db.students.forEach((s) => {
+      const clean = String(s.kelas || '').trim().replace(/\s+/g, ' ');
+      const key = normalizeClassKey(clean);
+      if (clean && !seen.has(key)) {
+        seen.add(key);
+        extra.push(clean);
+      }
+    });
+    return [...base, ...extra];
+  }, [db.settings, db.students]);
   const allowedClasses = useMemo(() => {
     if (currentUser.role === 'sekretaris' && currentUser.kelas) {
       return [currentUser.kelas];
@@ -80,7 +99,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   }, [currentUser, schoolClasses]);
 
   const [subTab, setSubTab] = useState<'input' | 'matrix'>('input');
-  const [selectedDate, setSelectedDate] = useState('2026-11-21');
+  const [selectedDate, setSelectedDate] = useState(() => getTodayIsoDate());
   const [selectedClass, setSelectedClass] = useState(allowedClasses[0] || 'X-1');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [matrixPaperSize, setMatrixPaperSize] = useState<PrintPaperSize>(() =>
@@ -118,12 +137,21 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     setActiveMatrixCell(null);
   }, [selectedClass]);
 
+  const selectedClassKey = useMemo(
+    () => normalizeClassKey(selectedClass),
+    [selectedClass]
+  );
+
   const classStudents = useMemo(
     () =>
       db.students
-        .filter((s) => s.kelas === selectedClass && s.status === 'Aktif')
+        .filter(
+          (s) =>
+            normalizeClassKey(s.kelas) === selectedClassKey &&
+            s.status === 'Aktif'
+        )
         .sort((a, b) => a.noAbsen - b.noAbsen),
-    [db.students, selectedClass]
+    [db.students, selectedClassKey]
   );
 
   const [draftMap, setDraftMap] = useState<
@@ -171,10 +199,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const allMatrixDates = useMemo(() => {
     const set = new Set<string>(addedMatrixDates);
     db.attendance
-      .filter((a) => a.kelas === selectedClass)
+      .filter((a) => normalizeClassKey(a.kelas) === selectedClassKey)
       .forEach((a) => set.add(a.date));
     return Array.from(set).sort();
-  }, [db.attendance, selectedClass, addedMatrixDates]);
+  }, [db.attendance, selectedClassKey, addedMatrixDates]);
 
   const matrixDates = useMemo(() => {
     return allMatrixDates.filter((d) => {
@@ -231,10 +259,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const attendanceLookup = useMemo(() => {
     const map = new Map<string, AttendanceRecord>();
     db.attendance
-      .filter((a) => a.kelas === selectedClass)
+      .filter((a) => normalizeClassKey(a.kelas) === selectedClassKey)
       .forEach((a) => map.set(`${a.studentId}__${a.date}`, a));
     return map;
-  }, [db.attendance, selectedClass]);
+  }, [db.attendance, selectedClassKey]);
 
   const matrixRows = useMemo(() => {
     return classStudents.map((stu) => {
@@ -931,6 +959,45 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             </div>
           )}
 
+          {matrixDates.length === 0 && classStudents.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900">
+              <span>
+                {matrixStartDate || matrixEndDate ? (
+                  <>
+                    Tidak ada catatan tanggal pertemuan pada rentang filter ini untuk kelas{' '}
+                    <span className="font-semibold">{selectedClass}</span>. Daftar siswa tetap ditampilkan di bawah.
+                  </>
+                ) : (
+                  <>
+                    Belum ada catatan tanggal pertemuan tersimpan untuk kelas{' '}
+                    <span className="font-semibold">{selectedClass}</span>. Klik{' '}
+                    <span className="font-semibold">+ Kolom Tanggal</span> atau isi melalui tab{' '}
+                    <span className="font-semibold">Input Kehadiran Harian</span>.
+                  </>
+                )}
+              </span>
+              {(matrixStartDate || matrixEndDate) ? (
+                <button
+                  type="button"
+                  onClick={handleResetMatrixFilters}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Tampilkan Semua Tanggal
+                </button>
+              ) : onSaveMatrixAttendance ? (
+                <button
+                  type="button"
+                  onClick={handleAddMatrixDateColumn}
+                  className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-50"
+                >
+                  <Plus className="h-3 w-3" />
+                  Tambah Kolom ({newMatrixDate})
+                </button>
+              ) : null}
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
@@ -984,26 +1051,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {matrixDates.length === 0 ? (
+                {matrixRows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={8}
+                      colSpan={8 + matrixDates.length}
                       className="px-4 py-8 text-center text-xs text-slate-500"
                     >
-                      <div>
-                        Tidak ada catatan pertemuan pada rentang tanggal yang dipilih untuk kelas{' '}
-                        <span className="font-semibold text-slate-700">{selectedClass}</span>.
-                      </div>
-                      {(matrixStartDate || matrixEndDate) && (
-                        <button
-                          type="button"
-                          onClick={handleResetMatrixFilters}
-                          className="mt-2.5 inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1 text-[11px] font-semibold text-teal-700 hover:bg-teal-100"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          Tampilkan Semua Tanggal
-                        </button>
-                      )}
+                      Belum ada data siswa aktif pada kelas{' '}
+                      <span className="font-semibold text-slate-700">{selectedClass}</span>.
                     </td>
                   </tr>
                 ) : (
