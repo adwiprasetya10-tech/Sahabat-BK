@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { CLASS_COLORS } from '../data/seedData';
 
 export interface ClassBarDatum {
@@ -33,6 +34,7 @@ export const AttendanceTrendCard: React.FC<{
   variant = 'default',
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const shouldReduceMotion = useReducedMotion();
   const isVibrant = variant === 'vibrant';
 
   const chart = useMemo(() => {
@@ -179,29 +181,45 @@ export const AttendanceTrendCard: React.FC<{
 
             {/* Area Fill */}
             {chart.pts.length > 1 && (
-              <path
+              <motion.path
                 d={chart.areaPath}
                 fill={isVibrant ? 'url(#bkTrendVibrantFill)' : 'url(#bkTrendFill)'}
+                initial={{ opacity: shouldReduceMotion ? 1 : 0 }}
+                whileInView={{ opacity: 1 }}
+                viewport={{ once: false, amount: 'some' }}
+                transition={{ duration: 0.55, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
               />
             )}
 
             {/* Smooth Line */}
             {chart.pts.length > 1 && (
-              <path
+              <motion.path
+                key={chart.linePath}
                 d={chart.linePath}
                 fill="none"
                 stroke={isVibrant ? 'url(#bkTrendVibrantStroke)' : '#0f52ba'}
                 strokeWidth="2.8"
                 strokeLinecap="round"
+                initial={{
+                  pathLength: shouldReduceMotion ? 1 : 0,
+                  opacity: shouldReduceMotion ? 1 : 0.35,
+                }}
+                whileInView={{ pathLength: 1, opacity: 1 }}
+                viewport={{ once: false, amount: 'some' }}
+                transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
               />
             )}
 
             {/* Vertical Guide Line on Active Point */}
             {activePt && (
-              <line
-                x1={activePt.x}
-                y1={activePt.y}
-                x2={activePt.x}
+              <motion.line
+                initial={false}
+                animate={{
+                  x1: activePt.x,
+                  y1: activePt.y,
+                  x2: activePt.x,
+                }}
+                transition={{ type: 'spring', stiffness: 180, damping: 22 }}
                 y2={chart.padTop + chart.innerH}
                 stroke={isVibrant ? '#c4b5fd' : '#93c5fd'}
                 strokeDasharray="3 3"
@@ -241,10 +259,17 @@ export const AttendanceTrendCard: React.FC<{
                   {/* Hit area */}
                   <circle cx={pt.x} cy={pt.y} r={14} fill="transparent" />
 
-                  <circle
+                  <motion.circle
                     cx={pt.x}
-                    cy={pt.y}
-                    r={isSelected ? 5.5 : 3.5}
+                    initial={shouldReduceMotion ? false : { cy: chart.padTop + chart.innerH, r: 2 }}
+                    whileInView={{ cy: pt.y, r: isSelected ? 5.5 : 3.5 }}
+                    viewport={{ once: false, amount: 'some' }}
+                    transition={{
+                      type: 'spring',
+                      stiffness: 140,
+                      damping: 16,
+                      delay: Math.min(idx * 0.03, 0.25),
+                    }}
                     fill={isSelected ? (isVibrant ? '#7c3aed' : '#0f52ba') : '#ffffff'}
                     stroke={isVibrant ? '#ec4899' : '#0f52ba'}
                     strokeWidth={isSelected ? 2.5 : 2}
@@ -265,6 +290,7 @@ export const DonutOverviewCard: React.FC<{
   variant?: 'default' | 'vibrant';
 }> = ({ donutData, title = 'Distribusi Layanan BK', variant = 'default' }) => {
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
+  const shouldReduceMotion = useReducedMotion();
   const isVibrant = variant === 'vibrant';
   const totalDonut = donutData.reduce((acc, item) => acc + item.value, 0);
   const safeTotal = totalDonut || 1;
@@ -303,7 +329,13 @@ export const DonutOverviewCard: React.FC<{
       </div>
 
       <div className="my-auto flex flex-col items-center gap-4 sm:flex-row">
-        <div className="relative shrink-0">
+        <motion.div
+          className="relative shrink-0"
+          initial={shouldReduceMotion ? false : { opacity: 0.35, scale: 0.88, rotate: -18 }}
+          whileInView={{ opacity: 1, scale: 1, rotate: 0 }}
+          viewport={{ once: false, amount: 'some' }}
+          transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+        >
           <svg
             width={size}
             height={size}
@@ -320,7 +352,7 @@ export const DonutOverviewCard: React.FC<{
             />
             {totalDonut > 0 &&
               donutSegments.map((seg) => (
-                <circle
+                <motion.circle
                   key={seg.label}
                   cx={cx}
                   cy={cy}
@@ -329,9 +361,13 @@ export const DonutOverviewCard: React.FC<{
                   stroke={seg.color}
                   strokeWidth={hoveredSlice === seg.label ? strokeWidth + 3 : strokeWidth}
                   strokeLinecap={isVibrant ? 'round' : 'butt'}
-                  strokeDasharray={`${seg.dashLength} ${circumference}`}
-                  strokeDashoffset={seg.dashOffset}
-                  className="cursor-pointer transition-all duration-200"
+                  initial={false}
+                  animate={{
+                    strokeDasharray: `${seg.dashLength} ${circumference}`,
+                    strokeDashoffset: seg.dashOffset,
+                  }}
+                  transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+                  className="cursor-pointer transition-[stroke-width] duration-200"
                   onMouseEnter={() => setHoveredSlice(seg.label)}
                   onMouseLeave={() => setHoveredSlice(null)}
                 />
@@ -343,7 +379,7 @@ export const DonutOverviewCard: React.FC<{
             </span>
             <span className="text-[10px] font-medium text-slate-500">Total</span>
           </div>
-        </div>
+        </motion.div>
 
         <div className="w-full min-w-0 flex-1 space-y-2">
           {donutSegments.map((seg) => (
@@ -442,6 +478,7 @@ export const BarActivityCard: React.FC<{
 }> = ({ classData, variant = 'default' }) => {
   const [barMetric, setBarMetric] = useState<'attendance' | 'students'>('attendance');
   const [hoveredClass, setHoveredClass] = useState<string | null>(null);
+  const shouldReduceMotion = useReducedMotion();
   const isVibrant = variant === 'vibrant';
   const maxStudents = Math.max(10, ...classData.map((d) => d.activeStudents));
   const activeBarDatum = hoveredClass
@@ -524,13 +561,21 @@ export const BarActivityCard: React.FC<{
                   isVibrant ? 'bg-slate-50' : 'bg-slate-50/80'
                 }`}
               >
-                <div
-                  style={{
-                    height: `${heightPct}%`,
-                    background: barBg,
-                    opacity: hoveredClass && !isHovered ? 0.5 : 1,
+                <motion.div
+                  initial={shouldReduceMotion ? false : { height: '0%' }}
+                  whileInView={{ height: `${heightPct}%` }}
+                  viewport={{ once: false, amount: 'some' }}
+                  transition={{
+                    type: 'spring',
+                    stiffness: 125,
+                    damping: 17,
+                    delay: Math.min(idx * 0.035, 0.25),
                   }}
-                  className="w-full max-w-[30px] rounded-t-md transition-all duration-200"
+                  style={{
+                    background: barBg,
+                    opacity: hoveredClass && !isHovered ? 0.45 : 1,
+                  }}
+                  className="w-full max-w-[30px] rounded-t-md transition-opacity duration-200"
                 />
               </div>
               <span className="text-[11px] font-semibold text-slate-600 whitespace-nowrap">

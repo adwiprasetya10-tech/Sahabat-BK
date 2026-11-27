@@ -1,4 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AnimatePresence,
+  MotionConfig,
+  animate,
+  motion,
+  useReducedMotion,
+  useScroll,
+  useSpring,
+} from 'motion/react';
 import {
   Activity,
   ArrowLeft,
@@ -86,10 +95,44 @@ const CLASS_DOT_COLORS = [
   '#0891b2',
 ];
 
+const AnimatedNumber: React.FC<{
+  value: number;
+  decimals?: number;
+  suffix?: string;
+}> = ({ value, decimals = 0, suffix = '' }) => {
+  const shouldReduceMotion = useReducedMotion();
+  const [displayValue, setDisplayValue] = useState<number>(value);
+  const prevValueRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (shouldReduceMotion) {
+      prevValueRef.current = value;
+      setDisplayValue(value);
+      return;
+    }
+    const from = prevValueRef.current;
+    const controls = animate(from, value, {
+      duration: 0.7,
+      ease: [0.16, 1, 0.3, 1],
+      onUpdate: (latest) => setDisplayValue(latest),
+    });
+    prevValueRef.current = value;
+    return () => controls.stop();
+  }, [value, shouldReduceMotion]);
+
+  const formatted =
+    decimals > 0
+      ? displayValue.toFixed(decimals)
+      : Math.round(displayValue).toString();
+
+  return <>{`${formatted}${suffix}`}</>;
+};
+
 const DistributionBarList: React.FC<{
   items: PublicDistItem[];
   emptyMessage: string;
 }> = ({ items, emptyMessage }) => {
+  const shouldReduceMotion = useReducedMotion();
   if (items.length === 0) {
     return (
       <p className="py-6 text-center text-xs text-slate-400">{emptyMessage}</p>
@@ -106,17 +149,25 @@ const DistributionBarList: React.FC<{
                 {item.label}
               </span>
               <span className="shrink-0 font-mono font-semibold text-slate-900 tabular-nums">
-                {item.count}{' '}
+                <AnimatedNumber value={item.count} />{' '}
                 <span className="text-[11px] font-normal text-slate-500">
-                  ({item.pct}%)
+                  (<AnimatedNumber value={item.pct} suffix="%" />)
                 </span>
               </span>
             </div>
             <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-              <div
-                className="h-full rounded-full transition-all duration-300"
+              <motion.div
+                className="h-full rounded-full"
+                initial={shouldReduceMotion ? false : { width: '0%', opacity: 0.7 }}
+                whileInView={{ width: `${Math.max(4, item.pct)}%`, opacity: 1 }}
+                viewport={{ once: false, amount: 'some' }}
+                transition={{
+                  type: 'spring',
+                  stiffness: 115,
+                  damping: 18,
+                  delay: Math.min(idx * 0.04, 0.24),
+                }}
                 style={{
-                  width: `${Math.max(4, item.pct)}%`,
                   background: barGradient,
                 }}
               />
@@ -134,6 +185,13 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
   onClose,
   onOpenGuestbook,
 }) => {
+  const shouldReduceMotion = useReducedMotion();
+  const { scrollYProgress } = useScroll();
+  const smoothScrollProgress = useSpring(scrollYProgress, {
+    stiffness: 180,
+    damping: 28,
+    restDelta: 0.001,
+  });
   const [selectedClass, setSelectedClass] = useState<string>('ALL');
   const [selectedCounselor, setSelectedCounselor] =
     useState<PublicCounselorItem | null>(null);
@@ -204,9 +262,17 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
     snapshot.maleCount + snapshot.femaleCount > 0 ? 100 - malePct : 0;
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-screen bg-[#f4f6fb] text-slate-900">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/95 shadow-[0_6px_24px_-14px_rgba(79,70,229,0.18)] backdrop-blur">
+        {!shouldReduceMotion && (
+          <motion.div
+            aria-hidden="true"
+            className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2.5px] origin-left bg-gradient-to-r from-violet-500 via-fuchsia-500 to-sky-500"
+            style={{ scaleX: smoothScrollProgress }}
+          />
+        )}
         <div className="mx-auto flex max-w-[1360px] flex-col gap-3 px-3.5 py-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-100 via-indigo-50 to-sky-100 p-1 shadow-xs">
@@ -244,8 +310,9 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
               ))}
             </select>
 
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.97 }}
               onClick={() => void loadFromServer()}
               disabled={loadingServer}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-sky-300 hover:bg-sky-50/60 disabled:opacity-60 whitespace-nowrap sm:py-1.5"
@@ -253,19 +320,21 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
             >
               <RefreshCw className={`h-3.5 w-3.5 text-sky-600 ${loadingServer ? 'animate-spin' : ''}`} />
               <span>Segarkan</span>
-            </button>
+            </motion.button>
 
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.97 }}
               onClick={onOpenGuestbook}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-rose-300 hover:bg-rose-50/60 whitespace-nowrap sm:py-1.5"
             >
               <ClipboardCheck className="h-3.5 w-3.5 text-rose-500" />
               <span>Buku Tamu</span>
-            </button>
+            </motion.button>
 
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.97 }}
               onClick={onClose}
               className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#7c3aed] to-[#4f46e5] px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_16px_-6px_rgba(99,102,241,0.55)] transition-all hover:brightness-105 whitespace-nowrap sm:col-span-1 sm:py-1.5"
             >
@@ -280,18 +349,35 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                   <span>Masuk Portal</span>
                 </>
               )}
-            </button>
+            </motion.button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-[1360px] space-y-6 px-4 py-6 sm:px-6">
         {/* Intro Header Banner */}
-        <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(79,70,229,0.12)] sm:p-6">
-          <div className="flex max-w-3xl items-start gap-4">
-            <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 via-indigo-500 to-blue-500 text-white shadow-[0_8px_20px_-6px_rgba(99,102,241,0.5)] sm:flex">
+        <motion.section
+          initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          className="relative flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(79,70,229,0.12)] sm:p-6"
+        >
+          {!shouldReduceMotion && (
+            <motion.div
+              aria-hidden="true"
+              animate={{ x: [0, 18, 0], y: [0, -10, 0], opacity: [0.35, 0.55, 0.35] }}
+              transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }}
+              className="pointer-events-none absolute -top-12 -right-12 h-44 w-44 rounded-full bg-gradient-to-br from-violet-200/40 via-indigo-100/30 to-sky-200/40 blur-2xl"
+            />
+          )}
+          <div className="relative flex max-w-3xl items-start gap-4">
+            <motion.div
+              whileHover={{ scale: 1.06, rotate: -3 }}
+              transition={{ duration: 0.2 }}
+              className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 via-indigo-500 to-blue-500 text-white shadow-[0_8px_20px_-6px_rgba(99,102,241,0.5)] sm:flex"
+            >
               <BarChart3 className="h-6 w-6" />
-            </div>
+            </motion.div>
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-violet-700">
                 <span>Papan Informasi &amp; Statistik Publik Sekolah</span>
@@ -309,112 +395,202 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 rounded-xl border border-emerald-100 bg-emerald-50/80 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+          <div className="relative flex items-center gap-2.5 rounded-xl border border-emerald-100 bg-emerald-50/80 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
             <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
             <span>Identitas pribadi siswa terlindungi (agregat anonim)</span>
           </div>
-        </section>
+        </motion.section>
 
         {/* 1. Primary 4-Column Vibrant Gradient KPI Cards */}
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {/* Card 1: Soft Lavender / Violet */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#9c84f6] via-[#8366ec] to-[#684be2] p-5 text-white shadow-[0_12px_28px_-10px_rgba(104,75,226,0.48)]">
-            <div className="flex items-start gap-3.5">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 16, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.42, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+            whileHover={{ y: -4, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
+            className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#9c84f6] via-[#8366ec] to-[#684be2] p-5 text-white shadow-[0_12px_28px_-10px_rgba(104,75,226,0.48)]"
+          >
+            {!shouldReduceMotion && (
+              <motion.div
+                aria-hidden="true"
+                animate={{ scale: [1, 1.12, 1], opacity: [0.14, 0.24, 0.14] }}
+                transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
+                className="pointer-events-none absolute -top-8 -right-8 h-28 w-28 rounded-full bg-white/30 blur-xl"
+              />
+            )}
+            <div className="relative flex items-start gap-3.5">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/22 backdrop-blur-xs">
                 <GraduationCap className="h-5 w-5 text-white" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="font-mono text-2xl font-bold leading-tight tabular-nums">
-                  {snapshot.totalActiveStudents}
+                  <AnimatedNumber value={snapshot.totalActiveStudents} />
                 </div>
                 <div className="mt-0.5 text-xs font-semibold text-white/90">
                   Peserta Didik Aktif
                 </div>
               </div>
             </div>
-            <div className="mt-3.5 flex items-center gap-2 border-t border-white/20 pt-2.5 font-mono text-[11px] font-medium text-white/95 tabular-nums">
-              <span>Laki-laki: {snapshot.maleCount} ({malePct}%)</span>
+            <div className="relative mt-3.5 flex items-center gap-2 border-t border-white/20 pt-2.5 font-mono text-[11px] font-medium text-white/95 tabular-nums">
+              <span>Laki-laki: <AnimatedNumber value={snapshot.maleCount} /> (<AnimatedNumber value={malePct} suffix="%" />)</span>
               <span aria-hidden="true">·</span>
-              <span>Perempuan: {snapshot.femaleCount} ({femalePct}%)</span>
+              <span>Perempuan: <AnimatedNumber value={snapshot.femaleCount} /> (<AnimatedNumber value={femalePct} suffix="%" />)</span>
             </div>
-          </div>
+          </motion.div>
 
           {/* Card 2: Ocean Blue */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#52a6ff] via-[#3182f6] to-[#1b62e3] p-5 text-white shadow-[0_12px_28px_-10px_rgba(37,99,235,0.46)]">
-            <div className="flex items-start gap-3.5">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 16, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.42, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+            whileHover={{ y: -4, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
+            className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#52a6ff] via-[#3182f6] to-[#1b62e3] p-5 text-white shadow-[0_12px_28px_-10px_rgba(37,99,235,0.46)]"
+          >
+            {!shouldReduceMotion && (
+              <motion.div
+                aria-hidden="true"
+                animate={{ scale: [1, 1.12, 1], opacity: [0.14, 0.24, 0.14] }}
+                transition={{ duration: 6.5, delay: 0.8, repeat: Infinity, ease: 'easeInOut' }}
+                className="pointer-events-none absolute -top-8 -right-8 h-28 w-28 rounded-full bg-white/30 blur-xl"
+              />
+            )}
+            <div className="relative flex items-start gap-3.5">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/22 backdrop-blur-xs">
                 <Activity className="h-5 w-5 text-white" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="font-mono text-2xl font-bold leading-tight tabular-nums">
-                  {snapshot.attendanceTotalRecords > 0 ? `${snapshot.attendancePct}%` : '-'}
+                  {snapshot.attendanceTotalRecords > 0 ? (
+                    <AnimatedNumber value={snapshot.attendancePct} suffix="%" />
+                  ) : (
+                    '-'
+                  )}
                 </div>
                 <div className="mt-0.5 text-xs font-semibold text-white/90">
                   Rata-rata Kehadiran
                 </div>
               </div>
             </div>
-            <div className="mt-3.5 flex flex-wrap items-center gap-x-2 border-t border-white/20 pt-2.5 font-mono text-[11px] font-medium text-white/95 tabular-nums">
-              <span>H:{snapshot.attendanceCounts.H}</span>
-              <span>·</span>
-              <span>S:{snapshot.attendanceCounts.S}</span>
-              <span>·</span>
-              <span>I:{snapshot.attendanceCounts.I}</span>
-              <span>·</span>
-              <span>A:{snapshot.attendanceCounts.A}</span>
-              <span>·</span>
-              <span>D:{snapshot.attendanceCounts.D}</span>
+            <div className="relative mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/20">
+              <motion.div
+                className="h-full rounded-full bg-white/90"
+                initial={shouldReduceMotion ? false : { width: '0%' }}
+                animate={{
+                  width: `${snapshot.attendanceTotalRecords > 0 ? Math.max(4, snapshot.attendancePct) : 0}%`,
+                }}
+                transition={{ type: 'spring', stiffness: 115, damping: 18 }}
+              />
             </div>
-          </div>
+            <div className="relative mt-2.5 flex flex-wrap items-center gap-x-2 border-t border-white/20 pt-2 font-mono text-[11px] font-medium text-white/95 tabular-nums">
+              <span>H:<AnimatedNumber value={snapshot.attendanceCounts.H} /></span>
+              <span>·</span>
+              <span>S:<AnimatedNumber value={snapshot.attendanceCounts.S} /></span>
+              <span>·</span>
+              <span>I:<AnimatedNumber value={snapshot.attendanceCounts.I} /></span>
+              <span>·</span>
+              <span>A:<AnimatedNumber value={snapshot.attendanceCounts.A} /></span>
+              <span>·</span>
+              <span>D:<AnimatedNumber value={snapshot.attendanceCounts.D} /></span>
+            </div>
+          </motion.div>
 
           {/* Card 3: Coral Rose */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#ff8890] via-[#fb6a79] to-[#eb4b68] p-5 text-white shadow-[0_12px_28px_-10px_rgba(235,75,104,0.45)]">
-            <div className="flex items-start gap-3.5">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 16, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.42, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            whileHover={{ y: -4, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
+            className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#ff8890] via-[#fb6a79] to-[#eb4b68] p-5 text-white shadow-[0_12px_28px_-10px_rgba(235,75,104,0.45)]"
+          >
+            {!shouldReduceMotion && (
+              <motion.div
+                aria-hidden="true"
+                animate={{ scale: [1, 1.12, 1], opacity: [0.14, 0.24, 0.14] }}
+                transition={{ duration: 7, delay: 1.4, repeat: Infinity, ease: 'easeInOut' }}
+                className="pointer-events-none absolute -top-8 -right-8 h-28 w-28 rounded-full bg-white/30 blur-xl"
+              />
+            )}
+            <div className="relative flex items-start gap-3.5">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/22 backdrop-blur-xs">
                 <Users className="h-5 w-5 text-white" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="font-mono text-2xl font-bold leading-tight tabular-nums">
-                  {snapshot.perwalianAvgPct}%
+                  <AnimatedNumber value={snapshot.perwalianAvgPct} suffix="%" />
                 </div>
                 <div className="mt-0.5 text-xs font-semibold text-white/90">
                   Kelengkapan Data Kondisi Anak
                 </div>
               </div>
             </div>
-            <div className="mt-3.5 border-t border-white/20 pt-2.5 font-mono text-[11px] font-medium text-white/95 tabular-nums">
-              {snapshot.perwalianFilledStudents} siswa telah melengkapi profil perwalian
+            <div className="relative mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/20">
+              <motion.div
+                className="h-full rounded-full bg-white/90"
+                initial={shouldReduceMotion ? false : { width: '0%' }}
+                animate={{ width: `${Math.max(4, snapshot.perwalianAvgPct)}%` }}
+                transition={{ type: 'spring', stiffness: 115, damping: 18 }}
+              />
             </div>
-          </div>
+            <div className="relative mt-2.5 border-t border-white/20 pt-2 font-mono text-[11px] font-medium text-white/95 tabular-nums">
+              <AnimatedNumber value={snapshot.perwalianFilledStudents} /> siswa telah melengkapi profil perwalian
+            </div>
+          </motion.div>
 
           {/* Card 4: Warm Sunset Amber-Orange */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#ffb468] via-[#fa9144] to-[#ec702c] p-5 text-white shadow-[0_12px_28px_-10px_rgba(236,112,44,0.45)]">
-            <div className="flex items-start gap-3.5">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 16, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.42, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            whileHover={{ y: -4, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
+            className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#ffb468] via-[#fa9144] to-[#ec702c] p-5 text-white shadow-[0_12px_28px_-10px_rgba(236,112,44,0.45)]"
+          >
+            {!shouldReduceMotion && (
+              <motion.div
+                aria-hidden="true"
+                animate={{ scale: [1, 1.12, 1], opacity: [0.14, 0.24, 0.14] }}
+                transition={{ duration: 7.5, delay: 2, repeat: Infinity, ease: 'easeInOut' }}
+                className="pointer-events-none absolute -top-8 -right-8 h-28 w-28 rounded-full bg-white/30 blur-xl"
+              />
+            )}
+            <div className="relative flex items-start gap-3.5">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/22 backdrop-blur-xs">
                 <BookOpen className="h-5 w-5 text-white" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="font-mono text-2xl font-bold leading-tight tabular-nums">
-                  {snapshot.totalBkServices + snapshot.totalGuidanceSessions + snapshot.totalJournals}
+                  <AnimatedNumber
+                    value={
+                      snapshot.totalBkServices +
+                      snapshot.totalGuidanceSessions +
+                      snapshot.totalJournals
+                    }
+                  />
                 </div>
                 <div className="mt-0.5 text-xs font-semibold text-white/90">
                   Layanan &amp; Agenda BK
                 </div>
               </div>
             </div>
-            <div className="mt-3.5 flex flex-wrap items-center gap-x-2 border-t border-white/20 pt-2.5 font-mono text-[11px] font-medium text-white/95 tabular-nums">
-              <span>Layanan: {snapshot.totalBkServices}</span>
+            <div className="relative mt-3.5 flex flex-wrap items-center gap-x-2 border-t border-white/20 pt-2.5 font-mono text-[11px] font-medium text-white/95 tabular-nums">
+              <span>Layanan: <AnimatedNumber value={snapshot.totalBkServices} /></span>
               <span>·</span>
-              <span>Klasikal: {snapshot.totalGuidanceSessions}</span>
+              <span>Klasikal: <AnimatedNumber value={snapshot.totalGuidanceSessions} /></span>
               <span>·</span>
-              <span>Jurnal: {snapshot.totalJournals}</span>
+              <span>Jurnal: <AnimatedNumber value={snapshot.totalJournals} /></span>
             </div>
-          </div>
+          </motion.div>
         </section>
 
         {/* 2. Attendance Trend + Class Comparison */}
         <section className="grid items-stretch gap-5 lg:grid-cols-12">
-          <div className="lg:col-span-5">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0.2, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: false, amount: 'some' }}
+            transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+            className="lg:col-span-5"
+          >
             <AttendanceTrendCard
               variant="vibrant"
               trendPoints={snapshot.trendPoints}
@@ -425,19 +601,32 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                   : `Persentase kehadiran harian Kelas ${selectedClass}`
               }
             />
-          </div>
-          <div className="lg:col-span-7">
+          </motion.div>
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0.2, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: false, amount: 'some' }}
+            transition={{ duration: 0.38, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+            className="lg:col-span-7"
+          >
             <BarActivityCard
               variant="vibrant"
               classData={activeStats.classComparison}
             />
-          </div>
+          </motion.div>
         </section>
 
         {/* 3. Kondisi Sosial-Ekonomi, Tempat Tinggal & Mobilitas Anak */}
         <section className="grid gap-5 lg:grid-cols-3">
           {/* Sosial-Ekonomi & Bantuan */}
-          <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0.2, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: false, amount: 'some' }}
+            transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+            whileHover={{ y: -3, transition: { duration: 0.2 } }}
+            className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]"
+          >
             <div className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-3.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 to-indigo-600 text-white shadow-xs">
                 <Wallet className="h-4 w-4" />
@@ -455,19 +644,19 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
             <div className="grid grid-cols-3 gap-2 border-b border-slate-100 pb-4 text-center">
               <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 p-2.5">
                 <div className="font-mono text-lg font-bold text-emerald-700 tabular-nums">
-                  {snapshot.aidStatus.ya}
+                  <AnimatedNumber value={snapshot.aidStatus.ya} />
                 </div>
                 <div className="text-[11px] font-medium text-emerald-900/80">Penerima Bantuan</div>
               </div>
               <div className="rounded-xl border border-sky-100 bg-sky-50/70 p-2.5">
                 <div className="font-mono text-lg font-bold text-sky-700 tabular-nums">
-                  {snapshot.aidStatus.tidak}
+                  <AnimatedNumber value={snapshot.aidStatus.tidak} />
                 </div>
                 <div className="text-[11px] font-medium text-sky-900/80">Non-Bantuan</div>
               </div>
               <div className="rounded-xl border border-amber-100 bg-amber-50/70 p-2.5">
                 <div className="font-mono text-lg font-bold text-amber-700 tabular-nums">
-                  {snapshot.economicConstraintCount}
+                  <AnimatedNumber value={snapshot.economicConstraintCount} />
                 </div>
                 <div className="text-[11px] font-medium text-amber-900/80">Catatan Kendala</div>
               </div>
@@ -482,10 +671,17 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                 emptyMessage="Belum ada data jenis bantuan yang tercatat."
               />
             </div>
-          </div>
+          </motion.div>
 
           {/* Tempat Tinggal & Kepemilikan Rumah */}
-          <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0.2, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: false, amount: 'some' }}
+            transition={{ duration: 0.38, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+            whileHover={{ y: -3, transition: { duration: 0.2 } }}
+            className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]"
+          >
             <div className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-3.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-400 to-teal-600 text-white shadow-xs">
                 <Home className="h-4 w-4" />
@@ -521,10 +717,17 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                 />
               </div>
             </div>
-          </div>
+          </motion.div>
 
           {/* Mobilitas & Transportasi ke Sekolah */}
-          <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0.2, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: false, amount: 'some' }}
+            transition={{ duration: 0.38, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+            whileHover={{ y: -3, transition: { duration: 0.2 } }}
+            className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]"
+          >
             <div className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-3.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-xs">
                 <MapPin className="h-4 w-4" />
@@ -543,13 +746,21 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
               <div className="rounded-xl border border-sky-100 bg-gradient-to-br from-sky-50 to-indigo-50/60 p-3">
                 <div className="text-[11px] font-semibold text-sky-800">Rata-rata Jarak</div>
                 <div className="mt-0.5 font-mono text-lg font-bold text-sky-900 tabular-nums">
-                  {snapshot.avgDistanceKm !== null ? `${snapshot.avgDistanceKm} km` : '-'}
+                  {snapshot.avgDistanceKm !== null ? (
+                    <AnimatedNumber value={snapshot.avgDistanceKm} decimals={1} suffix=" km" />
+                  ) : (
+                    '-'
+                  )}
                 </div>
               </div>
               <div className="rounded-xl border border-orange-100 bg-gradient-to-br from-orange-50 to-amber-50/70 p-3">
                 <div className="text-[11px] font-semibold text-orange-800">Waktu Tempuh</div>
                 <div className="mt-0.5 font-mono text-lg font-bold text-orange-900 tabular-nums">
-                  {snapshot.avgTravelMinutes !== null ? `${snapshot.avgTravelMinutes} mnt` : '-'}
+                  {snapshot.avgTravelMinutes !== null ? (
+                    <AnimatedNumber value={snapshot.avgTravelMinutes} suffix=" mnt" />
+                  ) : (
+                    '-'
+                  )}
                 </div>
               </div>
             </div>
@@ -563,13 +774,20 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                 emptyMessage="Belum ada data moda transportasi siswa."
               />
             </div>
-          </div>
+          </motion.div>
         </section>
 
         {/* 4. Kondisi Kesehatan, Dukungan Psikososial, Gaya Belajar & Minat */}
         <section className="grid gap-5 lg:grid-cols-3">
           {/* Kesehatan Fisik & Perhatian Psikososial (Anonim) */}
-          <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0.2, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: false, amount: 'some' }}
+            transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+            whileHover={{ y: -3, transition: { duration: 0.2 } }}
+            className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]"
+          >
             <div className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-3.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-rose-400 to-pink-600 text-white shadow-xs">
                 <HeartPulse className="h-4 w-4" />
@@ -588,31 +806,31 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
               <div className="flex items-center justify-between py-2.5">
                 <span className="font-medium text-slate-700">Catatan Riwayat Kesehatan</span>
                 <span className="font-mono font-bold text-violet-700 tabular-nums">
-                  {snapshot.healthSummary.chronicHistoryCount} anak
+                  <AnimatedNumber value={snapshot.healthSummary.chronicHistoryCount} suffix=" anak" />
                 </span>
               </div>
               <div className="flex items-center justify-between py-2.5">
                 <span className="font-medium text-slate-700">Catatan Alergi Obat / Makanan</span>
                 <span className="font-mono font-bold text-sky-700 tabular-nums">
-                  {snapshot.healthSummary.allergyCount} anak
+                  <AnimatedNumber value={snapshot.healthSummary.allergyCount} suffix=" anak" />
                 </span>
               </div>
               <div className="flex items-center justify-between py-2.5">
                 <span className="font-medium text-slate-700">Pengguna Alat Bantu Khusus / Kacamata</span>
                 <span className="font-mono font-bold text-emerald-700 tabular-nums">
-                  {snapshot.healthSummary.specialAidCount} anak
+                  <AnimatedNumber value={snapshot.healthSummary.specialAidCount} suffix=" anak" />
                 </span>
               </div>
               <div className="flex items-center justify-between py-2.5">
                 <span className="font-medium text-slate-700">Dukungan Psikologis / Emosional</span>
                 <span className="font-mono font-bold text-amber-600 tabular-nums">
-                  {snapshot.healthSummary.psychosocialSupportCount} anak
+                  <AnimatedNumber value={snapshot.healthSummary.psychosocialSupportCount} suffix=" anak" />
                 </span>
               </div>
               <div className="flex items-center justify-between py-2.5">
                 <span className="font-medium text-slate-700">Perhatian Adaptasi Sosial Kelas</span>
                 <span className="font-mono font-bold text-rose-600 tabular-nums">
-                  {snapshot.healthSummary.socialVulnerabilityCount} anak
+                  <AnimatedNumber value={snapshot.healthSummary.socialVulnerabilityCount} suffix=" anak" />
                 </span>
               </div>
             </div>
@@ -621,10 +839,17 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
               <Lock className="h-3.5 w-3.5 shrink-0 text-violet-600" />
               <span>Detail kondisi kesehatan &amp; psikologis bersifat rahasia khusus Guru BK.</span>
             </div>
-          </div>
+          </motion.div>
 
           {/* Golongan Darah & Gaya Belajar */}
-          <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0.2, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: false, amount: 'some' }}
+            transition={{ duration: 0.38, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+            whileHover={{ y: -3, transition: { duration: 0.2 } }}
+            className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]"
+          >
             <div className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-3.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-xs">
                 <BookOpen className="h-4 w-4" />
@@ -656,8 +881,10 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                 </div>
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
                   {snapshot.bloodTypeDist.map((b, idx) => (
-                    <div
+                    <motion.div
                       key={b.label}
+                      whileHover={{ y: -2, scale: 1.03 }}
+                      transition={{ duration: 0.16 }}
                       className={`rounded-xl border px-2 py-2 text-center ${
                         BLOOD_TILE_STYLES[idx % BLOOD_TILE_STYLES.length]
                       }`}
@@ -666,18 +893,27 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                         {b.label === 'Belum diketahui' ? 'Lainnya' : b.label}
                       </div>
                       <div className="font-mono text-sm font-bold tabular-nums">
-                        {b.count}
+                        <AnimatedNumber value={b.count} />
                       </div>
-                    </div>
+                    </motion.div>
                   ))}
                 </div>
               </div>
             </div>
-          </div>
+          </motion.div>
 
           {/* Rencana Pasca Lulus & Bidang Layanan BK */}
-          <div className="space-y-5">
-            <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0.2, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: false, amount: 'some' }}
+            transition={{ duration: 0.38, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+            className="space-y-5"
+          >
+            <motion.div
+              whileHover={{ y: -3, transition: { duration: 0.2 } }}
+              className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]"
+            >
               <div className="mb-3 flex items-center gap-3 border-b border-slate-100 pb-3">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-fuchsia-500 to-purple-600 text-white shadow-xs">
                   <Compass className="h-4 w-4" />
@@ -695,19 +931,25 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                 items={snapshot.postGradPlanDist}
                 emptyMessage="Belum ada data rencana pasca lulus."
               />
-            </div>
+            </motion.div>
 
             <DonutOverviewCard
               variant="vibrant"
               donutData={snapshot.serviceFieldSlices}
               title="Distribusi 4 Bidang Layanan BK"
             />
-          </div>
+          </motion.div>
         </section>
 
         {/* 5. Rekap Tabel Per Kelas + Agenda Klasikal & Tim Guru BK */}
         <section className="grid gap-5 lg:grid-cols-12">
-          <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)] lg:col-span-7">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0.2, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: false, amount: 'some' }}
+            transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+            className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)] lg:col-span-7"
+          >
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-sm font-bold text-slate-900">
@@ -746,6 +988,12 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                         : row.attendancePct >= 75
                         ? 'text-amber-600'
                         : 'text-rose-600';
+                    const attBarColor =
+                      row.attendancePct >= 90
+                        ? '#10b981'
+                        : row.attendancePct >= 75
+                        ? '#f59e0b'
+                        : '#f43f5e';
                     return (
                       <tr
                         key={row.kelas}
@@ -767,7 +1015,22 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                           {row.femaleCount}
                         </td>
                         <td className={`py-2 px-2 text-right font-mono font-bold tabular-nums ${attColorClass}`}>
-                          {row.attendancePct}%
+                          <div>{row.attendancePct}%</div>
+                          <div className="ml-auto mt-0.5 h-1 w-12 overflow-hidden rounded-full bg-slate-100">
+                            <motion.div
+                              className="h-full rounded-full"
+                              initial={shouldReduceMotion ? false : { width: '0%' }}
+                              whileInView={{ width: `${Math.max(4, row.attendancePct)}%` }}
+                              viewport={{ once: false, amount: 'some' }}
+                              transition={{
+                                type: 'spring',
+                                stiffness: 120,
+                                damping: 18,
+                                delay: Math.min(idx * 0.025, 0.25),
+                              }}
+                              style={{ backgroundColor: attBarColor }}
+                            />
+                          </div>
                         </td>
                         <td className="py-2 px-2 text-right font-mono font-medium tabular-nums text-indigo-700">
                           {row.perwalianPct}%
@@ -788,11 +1051,17 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                 </tbody>
               </table>
             </div>
-          </div>
+          </motion.div>
 
           <div className="space-y-5 lg:col-span-5">
             {/* Agenda Bimbingan Publik */}
-            <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]">
+            <motion.div
+              initial={shouldReduceMotion ? false : { opacity: 0.2, y: 18 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: false, amount: 'some' }}
+              transition={{ duration: 0.38, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+              className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]"
+            >
               <div className="mb-3 flex items-center gap-3 border-b border-slate-100 pb-3">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-pink-500 to-rose-500 text-white shadow-xs">
                   <Calendar className="h-4 w-4" />
@@ -865,10 +1134,16 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                   })}
                 </div>
               )}
-            </div>
+            </motion.div>
 
             {/* Direktori Tim Guru BK */}
-            <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]">
+            <motion.div
+              initial={shouldReduceMotion ? false : { opacity: 0.2, y: 18 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: false, amount: 'some' }}
+              transition={{ duration: 0.38, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+              className="rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_10px_30px_-14px_rgba(30,41,59,0.1)]"
+            >
               <div className="mb-3 flex items-center gap-3 border-b border-slate-100 pb-3">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400 to-blue-600 text-white shadow-xs">
                   <UserCheck className="h-4 w-4" />
@@ -884,9 +1159,12 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
               </div>
               <div className="divide-y divide-slate-100 text-xs">
                 {activeStats.counselorsDirectory.map((c, idx) => (
-                  <button
+                  <motion.button
                     key={c.id}
                     type="button"
+                    whileHover={{ x: 3 }}
+                    whileTap={{ scale: 0.99 }}
+                    transition={{ duration: 0.15 }}
                     onClick={() => setSelectedCounselor(c)}
                     className="group flex w-full items-center gap-3.5 rounded-lg px-2 py-3 text-left transition-colors hover:bg-indigo-50/50"
                   >
@@ -919,7 +1197,7 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                       </div>
                     </div>
                     <ChevronRight className="h-4 w-4 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-indigo-600" />
-                  </button>
+                  </motion.button>
                 ))}
                 {activeStats.counselorsDirectory.length === 0 && (
                   <p className="py-4 text-center text-xs text-slate-400">
@@ -927,24 +1205,33 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                   </p>
                 )}
               </div>
-            </div>
+            </motion.div>
           </div>
         </section>
       </main>
 
       {/* Counselor Detail Info Modal */}
-      {selectedCounselor && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Informasi Guru BK ${selectedCounselor.nama}`}
-          onClick={() => setSelectedCounselor(null)}
-        >
-          <div
-            className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {selectedCounselor && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Informasi Guru BK ${selectedCounselor.nama}`}
+            onClick={() => setSelectedCounselor(null)}
           >
+            <motion.div
+              initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.94, y: 14 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="flex items-center justify-between border-b border-slate-100 bg-gradient-to-r from-indigo-50/80 via-white to-sky-50/80 px-5 py-4">
               <div className="flex items-center gap-2">
                 <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-blue-600 text-white">
@@ -1109,13 +1396,15 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                 Tutup
               </button>
             </div>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <footer className="border-t border-slate-200/70 bg-white px-6 py-4 text-center text-[11px] text-slate-500">
         Display Publik {settingsMeta.appName} · Seluruh data individu siswa dirahasiakan dan hanya ditampilkan sebagai statistik agregat anonim.
       </footer>
     </div>
+    </MotionConfig>
   );
 };
