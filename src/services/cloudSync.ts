@@ -154,6 +154,7 @@ function normalizeDatabase(raw: SapaBkDatabase): SapaBkDatabase {
   const rawSettings = raw.settings;
   const normalizedSettings: AppSettings = rawSettings
     ? sanitizeLegacySignatureSettings({
+        ...rawSettings,
         appName: String(rawSettings.appName || 'Sapa BK').slice(0, 200),
         appSubtitle: String(rawSettings.appSubtitle ?? '').slice(0, 500),
         appLogoUrl: String(rawSettings.appLogoUrl ?? '').slice(0, 900000),
@@ -1185,7 +1186,7 @@ export function subscribeRealtimeSync(
       const scheduleFlush = () => {
         if (!active) return;
         const allCoreReady =
-          initialBootSettled ||
+          (initialBootSettled && receivedCollections.has('app_settings')) ||
           (coreCollections.every((k) => receivedCollections.has(k)) &&
             receivedCollections.has('app_settings'));
 
@@ -1207,10 +1208,10 @@ export function subscribeRealtimeSync(
 
       bootTimer = window.setTimeout(() => {
         initialBootSettled = true;
-        if (receivedCollections.size > 0) {
+        if (receivedCollections.size > 0 && receivedCollections.has('app_settings')) {
           scheduleFlush();
         }
-      }, 450);
+      }, 1600);
 
       const attachCollection = <T>(
         colName: CollectionKey,

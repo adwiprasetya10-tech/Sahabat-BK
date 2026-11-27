@@ -243,6 +243,9 @@ export default function App() {
             setDb(remote);
             setSyncBadge('synced');
             setSyncError(null);
+            if (getAuthToken()) {
+              void pushServerDatabaseState(remote).catch(() => undefined);
+            }
           }
         })
         .catch((err) => {
@@ -439,11 +442,15 @@ export default function App() {
     setActiveTab('dashboard');
 
     try {
+      let cloudPullFailed = false;
       const [status, serverEnv, cloudRemote] = await Promise.all([
         fetchAuthStatus().catch(() => null),
         fetchServerDatabaseState().catch(() => ({ payload: null, updatedAt: null })),
         cloudConfig.provider !== 'local'
-          ? pullDatabaseFromCloud(cloudConfig).catch(() => null)
+          ? pullDatabaseFromCloud(cloudConfig).catch(() => {
+              cloudPullFailed = true;
+              return null;
+            })
           : Promise.resolve(null),
       ]);
 
@@ -463,6 +470,9 @@ export default function App() {
       } else if (serverPayload) {
         resolvedDb = serverPayload;
       }
+
+      const canSafelyWriteCloud =
+        cloudConfig.provider === 'local' || !cloudPullFailed;
 
       if (user.role === 'admin') {
         const needsPurge =
@@ -484,13 +494,15 @@ export default function App() {
           );
           await activateStudentAccountsOnServer(cleaned.students).catch(() => undefined);
           await pushServerDatabaseState(cleaned).catch(() => undefined);
-          const pushRes = await pushDatabaseToCloud(
-            cleaned,
-            cloudConfig,
-            prevBeforePurge
-          ).catch(() => ({ ok: false }));
-          if (pushRes.ok) {
-            markOfficialCounselorsCloudSynced();
+          if (canSafelyWriteCloud && hasLegacyDummyRecords(prevBeforePurge)) {
+            const pushRes = await pushDatabaseToCloud(
+              cleaned,
+              cloudConfig,
+              prevBeforePurge
+            ).catch(() => ({ ok: false }));
+            if (pushRes.ok) {
+              markOfficialCounselorsCloudSynced();
+            }
           }
           return;
         }
@@ -507,13 +519,15 @@ export default function App() {
           );
           await activateStudentAccountsOnServer(cleaned.students).catch(() => undefined);
           await pushServerDatabaseState(cleaned).catch(() => undefined);
-          const pushRes = await pushDatabaseToCloud(
-            cleaned,
-            cloudConfig,
-            resolvedDb
-          ).catch(() => ({ ok: false }));
-          if (pushRes.ok) {
-            markOfficialCounselorsCloudSynced();
+          if (canSafelyWriteCloud) {
+            const pushRes = await pushDatabaseToCloud(
+              cleaned,
+              cloudConfig,
+              resolvedDb
+            ).catch(() => ({ ok: false }));
+            if (pushRes.ok) {
+              markOfficialCounselorsCloudSynced();
+            }
           }
           return;
         }
@@ -533,7 +547,7 @@ export default function App() {
       if (!serverPayload || mergedChanged || studentsChanged) {
         await pushServerDatabaseState(cleanState).catch(() => undefined);
       }
-      if (mergedChanged || studentsChanged) {
+      if (canSafelyWriteCloud && (mergedChanged || studentsChanged)) {
         const pushRes = await pushDatabaseToCloud(
           cleanState,
           cloudConfig,
@@ -542,7 +556,7 @@ export default function App() {
         if (pushRes.ok) {
           markOfficialCounselorsCloudSynced();
         }
-      } else {
+      } else if (canSafelyWriteCloud) {
         markOfficialCounselorsCloudSynced();
       }
     } catch {

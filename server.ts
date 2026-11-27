@@ -515,6 +515,129 @@ async function lookupStudentFromServerOrFirestore(
   return null;
 }
 
+interface GuruBkAuthSource {
+  id: string;
+  username: string;
+  name: string;
+  email: string;
+  nip: string;
+  status: 'Aktif' | 'Nonaktif';
+  linkedId: string;
+  assignedClasses: string[];
+}
+
+function extractFirestoreStringArray(field: unknown): string[] {
+  if (!field || typeof field !== 'object') return [];
+  const f = field as { arrayValue?: { values?: Array<{ stringValue?: unknown }> } };
+  const vals = f.arrayValue?.values;
+  if (!Array.isArray(vals)) return [];
+  return vals
+    .map((v) => (typeof v?.stringValue === 'string' ? v.stringValue.trim() : ''))
+    .filter(Boolean);
+}
+
+async function lookupGuruBkFromServerOrFirestore(
+  rawIdentifier: string
+): Promise<GuruBkAuthSource | null> {
+  const cleanRaw = rawIdentifier.trim();
+  const cleanLower = cleanRaw.toLowerCase();
+  if (!cleanLower || cleanRaw.length > 160) return null;
+
+  const env = loadServerDb();
+  const serverCounselors = Array.isArray(env.payload?.counselors)
+    ? (env.payload.counselors as Array<Record<string, unknown>>)
+    : [];
+  for (const c of serverCounselors) {
+    const nip = String(c.nip || '').trim();
+    const email = String(c.email || '').trim();
+    const id = String(c.id || '').trim();
+    if (!id || !nip) continue;
+    if (nip.toLowerCase() === cleanLower || (email && email.toLowerCase() === cleanLower)) {
+      return {
+        id: sanitizeServerId(`usr-${id}`),
+        username: nip,
+        name: String(c.nama || `Guru BK ${nip}`).trim(),
+        email,
+        nip,
+        status: String(c.status || 'Aktif') === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
+        linkedId: id,
+        assignedClasses: Array.isArray(c.kelasAmpuan) ? c.kelasAmpuan.map(String) : [],
+      };
+    }
+  }
+
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return null;
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+      projectId?: string;
+      apiKey?: string;
+      firestoreDatabaseId?: string;
+    };
+    const projectId = cfg.projectId?.trim();
+    const apiKey = cfg.apiKey?.trim();
+    const databaseId = cfg.firestoreDatabaseId?.trim() || '(default)';
+    if (!projectId || !apiKey) return null;
+
+    const queryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}/databases/${encodeURIComponent(databaseId)}/documents:runQuery?key=${encodeURIComponent(
+      apiKey
+    )}`;
+
+    const fieldPath = cleanRaw.includes('@') ? 'email' : 'nip';
+    const resp = await fetch(queryUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'counselors' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath },
+              op: 'EQUAL',
+              value: { stringValue: cleanRaw },
+            },
+          },
+          limit: 5,
+        },
+      }),
+    });
+    if (resp.ok) {
+      const rows = (await resp.json()) as Array<{
+        document?: { name?: string; fields?: Record<string, unknown> };
+      }>;
+      for (const row of rows) {
+        const fields = row.document?.fields;
+        if (!fields) continue;
+        const docName = row.document?.name || '';
+        const docIdFromPath = docName.split('/').pop() || '';
+        const id = String(extractFirestoreFieldValue(fields.id) || docIdFromPath).trim();
+        const nip = String(extractFirestoreFieldValue(fields.nip) || '').trim();
+        if (!id || !nip) continue;
+        return {
+          id: sanitizeServerId(`usr-${id}`),
+          username: nip,
+          name: String(extractFirestoreFieldValue(fields.nama) || `Guru BK ${nip}`).trim(),
+          email: String(extractFirestoreFieldValue(fields.email) || '').trim(),
+          nip,
+          status:
+            String(extractFirestoreFieldValue(fields.status) || 'Aktif') === 'Nonaktif'
+              ? 'Nonaktif'
+              : 'Aktif',
+          linkedId: id,
+          assignedClasses: extractFirestoreStringArray(fields.kelasAmpuan),
+        };
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
 function sanitizeDbForStorage(raw: Record<string, unknown>): Record<string, unknown> {
   const users = Array.isArray(raw.users) ? raw.users : [];
   const sanitizedUsers = users
@@ -924,42 +1047,73 @@ async function createApp() {
         }
       }
     } else {
-      // Auto-activate / verify student account by NIS + NISN from server DB or Firestore
+      // Auto-activate / verify student account by NIS + NISN, or Guru BK from server DB / Firestore
       const stu = await lookupStudentFromServerOrFirestore(rawIdentifier);
-      if (!stu) {
-        res.status(401).json({
-          error:
-            'Akun tidak ditemukan atau kata sandi tidak sesuai. Pastikan akun telah terdaftar di sistem.',
-        });
-        return;
-      }
-      if (stu.status !== 'Aktif') {
-        res.status(403).json({
-          error: `Akun siswa berstatus ${stu.status}. Hubungi Administrator Sapa BK.`,
-        });
-        return;
-      }
-      if (!stu.nisn || !safeTimingEqualStrings(password, stu.nisn)) {
-        res.status(401).json({ error: 'Kata sandi / NISN tidak sesuai.' });
-        return;
-      }
+      if (stu) {
+        if (stu.status !== 'Aktif') {
+          res.status(403).json({
+            error: `Akun siswa berstatus ${stu.status}. Hubungi Administrator Sapa BK.`,
+          });
+          return;
+        }
+        if (!stu.nisn || !safeTimingEqualStrings(password, stu.nisn)) {
+          res.status(401).json({ error: 'Kata sandi / NISN tidak sesuai.' });
+          return;
+        }
 
-      const newCredential: StoredUserCredential = {
-        id: sanitizeServerId(`usr-${stu.id}`),
-        username: stu.nis,
-        name: stu.nama,
-        role: stu.isSekretaris ? 'sekretaris' : 'siswa',
-        email: stu.email,
-        nipOrNis: stu.nis,
-        status: 'Aktif',
-        linkedId: stu.id,
-        kelas: stu.kelas,
-        passwordHash: await hashPasswordAsync(stu.nisn),
-        updatedAt: new Date().toISOString(),
-      };
-      store.users.push(newCredential);
-      saveAuthStore(store);
-      matchedUser = newCredential;
+        const newCredential: StoredUserCredential = {
+          id: sanitizeServerId(`usr-${stu.id}`),
+          username: stu.nis,
+          name: stu.nama,
+          role: stu.isSekretaris ? 'sekretaris' : 'siswa',
+          email: stu.email,
+          nipOrNis: stu.nis,
+          status: 'Aktif',
+          linkedId: stu.id,
+          kelas: stu.kelas,
+          passwordHash: await hashPasswordAsync(stu.nisn),
+          updatedAt: new Date().toISOString(),
+        };
+        store.users.push(newCredential);
+        saveAuthStore(store);
+        matchedUser = newCredential;
+      } else {
+        const bk = await lookupGuruBkFromServerOrFirestore(rawIdentifier);
+        if (!bk) {
+          res.status(401).json({
+            error:
+              'Akun tidak ditemukan atau kata sandi tidak sesuai. Pastikan akun telah terdaftar di sistem.',
+          });
+          return;
+        }
+        if (bk.status !== 'Aktif') {
+          res.status(403).json({
+            error: 'Akun Guru BK saat ini dinonaktifkan. Hubungi Administrator Sapa BK.',
+          });
+          return;
+        }
+        const expectedDefaultPass = `bk${bk.nip.slice(-4) || '1234'}`;
+        if (!safeTimingEqualStrings(password, expectedDefaultPass)) {
+          res.status(401).json({ error: 'Kata sandi tidak sesuai.' });
+          return;
+        }
+        const newBkCred: StoredUserCredential = {
+          id: bk.id,
+          username: bk.username,
+          name: bk.name,
+          role: 'guru_bk',
+          email: bk.email,
+          nipOrNis: bk.nip,
+          status: 'Aktif',
+          linkedId: bk.linkedId,
+          assignedClasses: bk.assignedClasses,
+          passwordHash: await hashPasswordAsync(expectedDefaultPass),
+          updatedAt: new Date().toISOString(),
+        };
+        store.users.push(newBkCred);
+        saveAuthStore(store);
+        matchedUser = newBkCred;
+      }
     }
 
     const sessionUser: SessionUser = {
