@@ -21,6 +21,8 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { resolveSchoolLocationApi } from '../services/apiClient';
+import { extractCoordsFromMapsUrl, parseLatLngPair } from '../utils/commuteCalculator';
 
 export interface SelectedMapLocation {
   lat: string;
@@ -34,29 +36,24 @@ interface MapLocationPickerModalProps {
   initialLat?: string;
   initialLng?: string;
   initialAddressHint?: string;
+  fallbackCenter?: { lat: number; lng: number } | null;
+  autoSearchCenterQuery?: string;
+  autoSelectSearchOnEmpty?: boolean;
+  referenceMarker?: { lat: number; lng: number; title?: string } | null;
+  title?: string;
+  subtitle?: string;
+  markerTitle?: string;
   onClose: () => void;
   onConfirm: (loc: SelectedMapLocation) => void;
 }
 
-const DEFAULT_INDONESIA_CENTER = { lat: -7.79558, lng: 110.36949 };
+const DEFAULT_FALLBACK_CENTER = { lat: -7.150975, lng: 110.140259 };
 
 function parseValidCoords(
   latStr?: string,
   lngStr?: string
 ): { lat: number; lng: number } | null {
-  const lat = Number.parseFloat((latStr || '').trim());
-  const lng = Number.parseFloat((lngStr || '').trim());
-  if (
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    lat >= -90 &&
-    lat <= 90 &&
-    lng >= -180 &&
-    lng <= 180
-  ) {
-    return { lat, lng };
-  }
-  return null;
+  return parseLatLngPair(latStr, lngStr);
 }
 
 function useAutocompleteSuggestions(inputString: string) {
@@ -133,6 +130,11 @@ interface InnerMapContentProps {
   onSelectPos: (pos: { lat: number; lng: number }, label?: string) => void;
   mapTypeId: 'roadmap' | 'hybrid';
   initialAddressHint?: string;
+  fallbackCenter?: { lat: number; lng: number } | null;
+  autoSearchCenterQuery?: string;
+  autoSelectSearchOnEmpty?: boolean;
+  referenceMarker?: { lat: number; lng: number; title?: string } | null;
+  markerTitle?: string;
 }
 
 const InnerMapContent: React.FC<InnerMapContentProps> = ({
@@ -140,6 +142,11 @@ const InnerMapContent: React.FC<InnerMapContentProps> = ({
   onSelectPos,
   mapTypeId,
   initialAddressHint,
+  fallbackCenter,
+  autoSearchCenterQuery,
+  autoSelectSearchOnEmpty = false,
+  referenceMarker,
+  markerTitle = 'Lokasi Rumah Siswa (seret untuk menyesuaikan)',
 }) => {
   const map = useMap();
   const isLoaded = useApiIsLoaded();
@@ -150,11 +157,115 @@ const InnerMapContent: React.FC<InnerMapContentProps> = ({
   const [showDropdown, setShowDropdown] = useState(false);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(
-    'Klik di mana saja pada peta untuk menandai lokasi rumah siswa, atau seret pin merah.'
+    'Klik di mana saja pada peta untuk menandai lokasi, atau seret pin.'
   );
+  const autoCenteredRef = useRef(false);
 
   const { suggestions, isLoading, resetSession } =
     useAutocompleteSuggestions(searchQuery);
+
+  // When opening with empty selectedPos and no fallbackCenter, center automatically on autoSearchCenterQuery (e.g. SMA Negeri 1 Kudus)
+  useEffect(() => {
+    if (autoCenteredRef.current) return;
+    if (selectedPos) {
+      autoCenteredRef.current = true;
+      return;
+    }
+    if (fallbackCenter) {
+      if (map) {
+        map.panTo(fallbackCenter);
+        map.setZoom(15);
+        autoCenteredRef.current = true;
+      }
+      return;
+    }
+    if (!autoSearchCenterQuery) return;
+
+    let cancelled = false;
+    const centerViaPlacesOrServer = async () => {
+      if (placesLib?.Place?.searchByText) {
+        try {
+          const { places } = await placesLib.Place.searchByText({
+            textQuery: autoSearchCenterQuery,
+            fields: ['location', 'displayName', 'formattedAddress'],
+            region: 'id',
+            maxResultCount: 1,
+            internalUsageAttributionIds: ['gmp_mcp_codeassist_v1_aistudio'],
+          });
+          if (cancelled) return;
+          const topPlace = places?.[0];
+          if (topPlace?.location) {
+            const loc = {
+              lat: topPlace.location.lat(),
+              lng: topPlace.location.lng(),
+            };
+            autoCenteredRef.current = true;
+            if (map) {
+              map.panTo(loc);
+              map.setZoom(16);
+            }
+            const label =
+              topPlace.formattedAddress ||
+              topPlace.displayName ||
+              autoSearchCenterQuery;
+            if (autoSelectSearchOnEmpty) {
+              onSelectPos(loc, label);
+              setStatusMessage(
+                `Peta dipusatkan ke ${label}. Seret pin atau klik peta jika perlu penyesuaian.`
+              );
+            } else {
+              setStatusMessage(
+                `Peta dipusatkan di sekitar ${label}. Klik lokasi rumah pada peta.`
+              );
+            }
+            return;
+          }
+        } catch (err: unknown) {
+          const msg = String(err || '');
+          if (
+            msg.includes('OVER_QUERY_LIMIT') ||
+            msg.includes('RESOURCE_EXHAUSTED') ||
+            msg.includes('QuotaExceededError') ||
+            msg.includes('429')
+          ) {
+            window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+          }
+        }
+      }
+
+      try {
+        const res = await resolveSchoolLocationApi({
+          queries: [autoSearchCenterQuery],
+        });
+        if (cancelled) return;
+        const loc = { lat: res.lat, lng: res.lng };
+        autoCenteredRef.current = true;
+        if (map) {
+          map.panTo(loc);
+          map.setZoom(15);
+        }
+        if (autoSelectSearchOnEmpty) {
+          onSelectPos(loc, res.label);
+        }
+      } catch {
+        // Ignore if unavailable
+      }
+    };
+
+    void centerViaPlacesOrServer();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedPos,
+    fallbackCenter,
+    autoSearchCenterQuery,
+    autoSelectSearchOnEmpty,
+    placesLib,
+    map,
+    onSelectPos,
+  ]);
 
   const handleMapClick = useCallback(
     (ev: MapMouseEvent) => {
@@ -290,6 +401,10 @@ const InnerMapContent: React.FC<InnerMapContentProps> = ({
     );
   }
 
+  const initialMapCenter =
+    selectedPos || fallbackCenter || DEFAULT_FALLBACK_CENTER;
+  const initialMapZoom = selectedPos ? 16 : fallbackCenter ? 14 : 9;
+
   return (
     <div className="space-y-3">
       {/* Search & Controls */}
@@ -361,7 +476,7 @@ const InnerMapContent: React.FC<InnerMapContentProps> = ({
               title={`Cari: ${initialAddressHint}`}
             >
               <Search className="h-3 w-3 text-teal-700" />
-              Cari Alamat Siswa
+              Cari Alamat
             </button>
           )}
           <button
@@ -390,8 +505,8 @@ const InnerMapContent: React.FC<InnerMapContentProps> = ({
         )}
         <GoogleMap
           mapId="DEMO_MAP_ID"
-          defaultCenter={selectedPos || DEFAULT_INDONESIA_CENTER}
-          defaultZoom={selectedPos ? 16 : 12}
+          defaultCenter={initialMapCenter}
+          defaultZoom={initialMapZoom}
           mapTypeId={mapTypeId}
           gestureHandling="greedy"
           streetViewControl={false}
@@ -402,12 +517,25 @@ const InnerMapContent: React.FC<InnerMapContentProps> = ({
           internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
           style={{ width: '100%', height: '100%' }}
         >
+          {referenceMarker && (
+            <AdvancedMarker
+              position={{ lat: referenceMarker.lat, lng: referenceMarker.lng }}
+              title={referenceMarker.title || 'Lokasi Sekolah'}
+            >
+              <Pin
+                background="#1d4ed8"
+                borderColor="#1e3a8a"
+                glyphColor="#ffffff"
+                glyphText="S"
+              />
+            </AdvancedMarker>
+          )}
           {selectedPos && (
             <AdvancedMarker
               position={selectedPos}
               draggable={true}
               onDragEnd={handleMarkerDragEnd}
-              title="Lokasi Rumah Siswa (seret untuk menyesuaikan)"
+              title={markerTitle}
             >
               <Pin
                 background="#0f766e"
@@ -419,9 +547,15 @@ const InnerMapContent: React.FC<InnerMapContentProps> = ({
         </GoogleMap>
       </div>
 
-      {statusMessage && (
-        <p className="text-[11px] font-medium text-slate-600">{statusMessage}</p>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-slate-600">
+        {statusMessage && <span>{statusMessage}</span>}
+        {referenceMarker && (
+          <span className="inline-flex items-center gap-1.5 text-blue-700">
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-blue-700" />
+            Pin biru (S): {referenceMarker.title || 'Titik Sekolah'}
+          </span>
+        )}
+      </div>
     </div>
   );
 };
@@ -431,6 +565,13 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
   initialLat,
   initialLng,
   initialAddressHint,
+  fallbackCenter,
+  autoSearchCenterQuery,
+  autoSelectSearchOnEmpty = false,
+  referenceMarker,
+  title = 'Pilih Lokasi Rumah Siswa di Peta',
+  subtitle = 'Klik langsung titik rumah pada peta untuk mengisi koordinat & tautan Google Maps otomatis.',
+  markerTitle = 'Lokasi Rumah Siswa (seret untuk menyesuaikan)',
   onClose,
   onConfirm,
 }) => {
@@ -445,12 +586,14 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
   const [selectedLabel, setSelectedLabel] = useState<string>('');
   const [mapTypeId, setMapTypeId] = useState<'roadmap' | 'hybrid'>('roadmap');
   const [fallbackGpsMsg, setFallbackGpsMsg] = useState<string | null>(null);
+  const [pastedMapsLink, setPastedMapsLink] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setSelectedPos(parseValidCoords(initialLat, initialLng));
     setSelectedLabel('');
     setFallbackGpsMsg(null);
+    setPastedMapsLink('');
   }, [open, initialLat, initialLng]);
 
   const handleSelectPos = useCallback(
@@ -506,11 +649,9 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
             </div>
             <div>
               <h3 className="font-display text-sm font-bold text-slate-900">
-                Pilih Lokasi Rumah Siswa di Peta
+                {title}
               </h3>
-              <p className="text-[11px] text-slate-500">
-                Klik langsung titik rumah pada peta untuk mengisi koordinat &amp; tautan Google Maps otomatis.
-              </p>
+              <p className="text-[11px] text-slate-500">{subtitle}</p>
             </div>
           </div>
 
@@ -558,7 +699,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
           {apiKey ? (
             <APIProvider
               apiKey={apiKey}
-              libraries={['marker', 'places']}
+              libraries={['marker', 'places', 'routes']}
               language="id"
               region="ID"
             >
@@ -567,22 +708,22 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                 onSelectPos={handleSelectPos}
                 mapTypeId={mapTypeId}
                 initialAddressHint={initialAddressHint}
+                fallbackCenter={fallbackCenter}
+                autoSearchCenterQuery={autoSearchCenterQuery}
+                autoSelectSearchOnEmpty={autoSelectSearchOnEmpty}
+                referenceMarker={referenceMarker}
+                markerTitle={markerTitle}
               />
             </APIProvider>
           ) : (
             <div className="flex flex-col items-center justify-center rounded-xl border border-amber-200 bg-amber-50/70 p-6 text-center">
               <MapPin className="mb-2 h-8 w-8 text-amber-700" />
               <p className="text-sm font-bold text-slate-900">
-                Kunci API Google Maps Belum Dikonfigurasi
+                Peta Interaktif Memerlukan Kunci Google Maps API
               </p>
               <p className="mt-1 max-w-lg text-xs text-slate-600">
-                Aktifkan atau tambahkan variabel lingkungan{' '}
-                <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] text-amber-900">
-                  VITE_GOOGLE_MAPS_API_KEY
-                </code>{' '}
-                pada panel pengaturan Google Maps agar peta interaktif dapat
-                ditampilkan. Untuk sementara, Anda dapat menggunakan GPS atau
-                mengambil koordinat dari Google Maps.
+                Anda tetap dapat mengambil koordinat GPS, membuka Google Maps
+                lalu menempelkan tautan/koordinatnya di bawah ini.
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <button
@@ -595,7 +736,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                 </button>
                 <a
                   href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                    initialAddressHint || 'Indonesia'
+                    initialAddressHint || autoSearchCenterQuery || 'Indonesia'
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -604,6 +745,29 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                   <ExternalLink className="h-3.5 w-3.5" />
                   Buka Google Maps
                 </a>
+              </div>
+              <div className="mt-4 w-full max-w-md text-left">
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Tempel Tautan Google Maps atau Koordinat (lat, lng)
+                </label>
+                <input
+                  type="text"
+                  value={pastedMapsLink}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setPastedMapsLink(val);
+                    const extracted = extractCoordsFromMapsUrl(val);
+                    if (extracted) {
+                      setSelectedPos(extracted);
+                      setSelectedLabel('Diambil dari tautan Google Maps');
+                      setFallbackGpsMsg(
+                        `Koordinat terbaca (${extracted.lat.toFixed(6)}, ${extracted.lng.toFixed(6)}).`
+                      );
+                    }
+                  }}
+                  placeholder="Contoh: https://maps.google.com/?q=-6.8112,110.8515 atau -6.8112, 110.8515"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
               </div>
               {fallbackGpsMsg && (
                 <p className="mt-2.5 text-xs font-medium text-slate-700">

@@ -185,9 +185,12 @@ export const AttendanceTrendCard: React.FC<{
                 d={chart.areaPath}
                 fill={isVibrant ? 'url(#bkTrendVibrantFill)' : 'url(#bkTrendFill)'}
                 initial={{ opacity: shouldReduceMotion ? 1 : 0 }}
-                whileInView={{ opacity: 1 }}
-                viewport={{ once: false, amount: 'some' }}
-                transition={{ duration: 0.55, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+                animate={
+                  shouldReduceMotion
+                    ? { opacity: 1 }
+                    : { opacity: [0.76, 1, 0.76] }
+                }
+                transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
               />
             )}
 
@@ -204,8 +207,7 @@ export const AttendanceTrendCard: React.FC<{
                   pathLength: shouldReduceMotion ? 1 : 0,
                   opacity: shouldReduceMotion ? 1 : 0.35,
                 }}
-                whileInView={{ pathLength: 1, opacity: 1 }}
-                viewport={{ once: false, amount: 'some' }}
+                animate={{ pathLength: 1, opacity: 1 }}
                 transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
               />
             )}
@@ -259,16 +261,36 @@ export const AttendanceTrendCard: React.FC<{
                   {/* Hit area */}
                   <circle cx={pt.x} cy={pt.y} r={14} fill="transparent" />
 
+                  {/* Continuous pulsing ring on active point */}
+                  {isSelected && !shouldReduceMotion && (
+                    <motion.circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      fill="none"
+                      stroke={isVibrant ? '#8b5cf6' : '#0f52ba'}
+                      strokeWidth="1.5"
+                      initial={{ r: 5.5, opacity: 0.55 }}
+                      animate={{ r: [5.5, 12.5, 5.5], opacity: [0.55, 0, 0.55] }}
+                      transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                    />
+                  )}
+
                   <motion.circle
                     cx={pt.x}
                     initial={shouldReduceMotion ? false : { cy: chart.padTop + chart.innerH, r: 2 }}
-                    whileInView={{ cy: pt.y, r: isSelected ? 5.5 : 3.5 }}
-                    viewport={{ once: false, amount: 'some' }}
+                    animate={
+                      shouldReduceMotion
+                        ? { cy: pt.y, r: isSelected ? 5.5 : 3.5 }
+                        : {
+                            cy: [pt.y + 1.5, pt.y - 1.5, pt.y + 1.5],
+                            r: isSelected ? [5.2, 6, 5.2] : [3.2, 4.1, 3.2],
+                          }
+                    }
                     transition={{
-                      type: 'spring',
-                      stiffness: 140,
-                      damping: 16,
-                      delay: Math.min(idx * 0.03, 0.25),
+                      duration: 2.4,
+                      delay: (idx % 6) * 0.16,
+                      repeat: shouldReduceMotion ? 0 : Infinity,
+                      ease: 'easeInOut',
                     }}
                     fill={isSelected ? (isVibrant ? '#7c3aed' : '#0f52ba') : '#ffffff'}
                     stroke={isVibrant ? '#ec4899' : '#0f52ba'}
@@ -331,10 +353,17 @@ export const DonutOverviewCard: React.FC<{
       <div className="my-auto flex flex-col items-center gap-4 sm:flex-row">
         <motion.div
           className="relative shrink-0"
-          initial={shouldReduceMotion ? false : { opacity: 0.35, scale: 0.88, rotate: -18 }}
-          whileInView={{ opacity: 1, scale: 1, rotate: 0 }}
-          viewport={{ once: false, amount: 'some' }}
-          transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+          initial={shouldReduceMotion ? false : { opacity: 0.35, scale: 0.88, rotate: -14 }}
+          animate={
+            shouldReduceMotion
+              ? { opacity: 1, scale: 1, rotate: 0 }
+              : { opacity: 1, scale: [1, 1.03, 1], rotate: [-3, 3, -3] }
+          }
+          transition={{
+            duration: 4.4,
+            repeat: shouldReduceMotion ? 0 : Infinity,
+            ease: 'easeInOut',
+          }}
         >
           <svg
             width={size}
@@ -546,6 +575,7 @@ export const BarActivityCard: React.FC<{
             : color;
           const isHovered = hoveredClass === d.kelas;
 
+          const baseHeightPct = Math.max(8, Math.round(heightPct * 0.84));
           return (
             <div
               key={d.kelas}
@@ -553,9 +583,18 @@ export const BarActivityCard: React.FC<{
               onMouseLeave={() => setHoveredClass(null)}
               className="flex h-full min-w-[38px] flex-1 flex-col items-center justify-end gap-1.5"
             >
-              <span className="font-mono text-[11px] font-semibold text-slate-700 tabular-nums">
+              <motion.span
+                animate={shouldReduceMotion ? false : { y: [0, -3, 0] }}
+                transition={{
+                  duration: 2.3,
+                  delay: (idx % 6) * 0.16,
+                  repeat: Infinity,
+                  ease: 'easeInOut',
+                }}
+                className="font-mono text-[11px] font-semibold text-slate-700 tabular-nums"
+              >
                 {barMetric === 'attendance' ? `${d.attendancePct}%` : d.activeStudents}
-              </span>
+              </motion.span>
               <div
                 className={`flex h-36 w-full items-end justify-center rounded-lg px-1 ${
                   isVibrant ? 'bg-slate-50' : 'bg-slate-50/80'
@@ -563,13 +602,16 @@ export const BarActivityCard: React.FC<{
               >
                 <motion.div
                   initial={shouldReduceMotion ? false : { height: '0%' }}
-                  whileInView={{ height: `${heightPct}%` }}
-                  viewport={{ once: false, amount: 'some' }}
+                  animate={
+                    shouldReduceMotion
+                      ? { height: `${heightPct}%` }
+                      : { height: [`${baseHeightPct}%`, `${heightPct}%`, `${baseHeightPct}%`] }
+                  }
                   transition={{
-                    type: 'spring',
-                    stiffness: 125,
-                    damping: 17,
-                    delay: Math.min(idx * 0.035, 0.25),
+                    duration: 2.3,
+                    delay: (idx % 6) * 0.16,
+                    repeat: shouldReduceMotion ? 0 : Infinity,
+                    ease: 'easeInOut',
                   }}
                   style={{
                     background: barBg,

@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { APIProvider, useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
   BookOpen,
   ChevronLeft,
@@ -7,20 +8,37 @@ import {
   ExternalLink,
   HeartPulse,
   Home,
+  Loader2,
   Lock,
   Map as MapIcon,
   MapPin,
+  RefreshCw,
   ShieldAlert,
   User,
   Users,
   Wallet,
 } from 'lucide-react';
-import { Student, StudentPerwalianData } from '../types';
+import { estimateCommuteApi, resolveSchoolLocationApi } from '../services/apiClient';
+import { AppSettings, Student, StudentPerwalianData } from '../types';
 import {
   formatBirthDateDisplay,
   parseAnyDateToIso,
   splitTempatTanggalLahir,
 } from '../utils/birthDateUtils';
+import {
+  buildSchoolAddressText,
+  buildSchoolDisplayName,
+  buildSchoolSearchQueries,
+  computeImmediateCommuteEstimate,
+  estimateMinutesFromDistance,
+  extractCoordsFromMapsUrl,
+  formatDistanceKm,
+  getModeProfile,
+  LatLngPoint,
+  resolveHomeAddressText,
+  resolveHomeCoords,
+  resolveSchoolCoords,
+} from '../utils/commuteCalculator';
 import { MapLocationPickerModal } from './MapLocationPickerModal';
 
 export type PerwalianSectionId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'ALL';
@@ -249,9 +267,287 @@ interface StudentPerwalianSectionsProps {
     updater: (prev: Omit<Student, 'id'>) => Omit<Student, 'id'>
   ) => void;
   mode?: 'self' | 'admin';
+  settings?: AppSettings;
   schoolClasses?: string[];
   counselorNames?: string[];
 }
+
+interface RouteEstimatorJob {
+  requestId: number;
+  homeCoords: LatLngPoint | null;
+  homeAddress: string;
+  schoolCoords: LatLngPoint | null;
+  schoolQueries: string[];
+  mode: string;
+}
+
+const GoogleRoutesCommuteRunner: React.FC<{
+  job: RouteEstimatorJob | null;
+  onResolvedSchool?: (coords: LatLngPoint, label: string) => void;
+  onResolved: (
+    requestId: number,
+    result: {
+      distanceKm: string;
+      durationMinutes: string;
+      exactRoute: boolean;
+      originCoords: LatLngPoint | null;
+      destCoords: LatLngPoint | null;
+    }
+  ) => void;
+  onFailed: (requestId: number, job: RouteEstimatorJob) => void;
+}> = ({ job, onResolvedSchool, onResolved, onFailed }) => {
+  const routesLib = useMapsLibrary('routes');
+  const placesLib = useMapsLibrary('places');
+
+  useEffect(() => {
+    if (!routesLib || !job) return;
+    // If we need Places search to resolve school/home coordinates, wait for placesLib
+    if ((!job.schoolCoords || !job.homeCoords) && !placesLib) return;
+    let cancelled = false;
+
+    const resolveViaPlaces = async (
+      queries: string[]
+    ): Promise<{ coords: LatLngPoint; label: string } | null> => {
+      if (!placesLib?.Place?.searchByText) return null;
+      for (const q of queries) {
+        const cleanQ = q.trim();
+        if (cleanQ.length < 3) continue;
+        try {
+          const { places } = await placesLib.Place.searchByText({
+            textQuery: cleanQ,
+            fields: ['location', 'displayName', 'formattedAddress'],
+            region: 'id',
+            maxResultCount: 1,
+            internalUsageAttributionIds: ['gmp_mcp_codeassist_v1_aistudio'],
+          });
+          if (cancelled) return null;
+          const p = places?.[0];
+          if (p?.location) {
+            return {
+              coords: { lat: p.location.lat(), lng: p.location.lng() },
+              label: p.formattedAddress || p.displayName || cleanQ,
+            };
+          }
+        } catch (err: unknown) {
+          const msg = String(err || '');
+          if (
+            msg.includes('OVER_QUERY_LIMIT') ||
+            msg.includes('RESOURCE_EXHAUSTED') ||
+            msg.includes('QuotaExceededError') ||
+            msg.includes('429')
+          ) {
+            window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+          }
+        }
+      }
+      return null;
+    };
+
+    const runCompute = async () => {
+      try {
+        let destCoords = job.schoolCoords;
+        if (!destCoords && job.schoolQueries.length > 0) {
+          const foundSchool = await resolveViaPlaces(job.schoolQueries);
+          if (cancelled) return;
+          if (foundSchool) {
+            destCoords = foundSchool.coords;
+            onResolvedSchool?.(foundSchool.coords, foundSchool.label);
+          }
+        }
+
+        let originCoords = job.homeCoords;
+        if (!originCoords && job.homeAddress.trim().length >= 4) {
+          const foundHome = await resolveViaPlaces([job.homeAddress]);
+          if (cancelled) return;
+          if (foundHome) {
+            originCoords = foundHome.coords;
+          }
+        }
+
+        const originInput = originCoords || job.homeAddress.trim();
+        const destInput = destCoords || job.schoolQueries[0]?.trim() || '';
+        if (!originInput || !destInput) {
+          if (!cancelled) onFailed(job.requestId, job);
+          return;
+        }
+
+        const RouteClass = routesLib.Route as unknown as {
+          computeRoutes: (req: {
+            origin: LatLngPoint | string;
+            destination: LatLngPoint | string;
+            travelMode: string;
+            routingPreference?: string;
+            departureTime?: Date;
+            fields: string[];
+            internalUsageAttributionIds?: string[];
+          }) => Promise<{
+            routes?: Array<{
+              distanceMeters?: number;
+              durationMillis?: number;
+            }>;
+          }>;
+        };
+
+        const travelModesMap = routesLib.TravelMode as unknown as
+          | Record<string, string>
+          | undefined;
+        const routingPrefMap = (
+          routesLib as unknown as {
+            RoutingPreference?: Record<string, string>;
+          }
+        ).RoutingPreference;
+        const trafficAwarePref =
+          routingPrefMap?.TRAFFIC_AWARE || 'TRAFFIC_AWARE';
+
+        const cleanJobMode = job.mode.trim();
+        const primaryTravelMode = cleanJobMode
+          ? getModeProfile(cleanJobMode).googleTravelMode
+          : 'DRIVING';
+        const sdkPrimaryMode =
+          travelModesMap?.[primaryTravelMode] || primaryTravelMode;
+        const sdkDrivingMode = travelModesMap?.DRIVING || 'DRIVING';
+
+        const primaryRequest: {
+          origin: LatLngPoint | string;
+          destination: LatLngPoint | string;
+          travelMode: string;
+          routingPreference?: string;
+          departureTime?: Date;
+          fields: string[];
+          internalUsageAttributionIds: string[];
+        } = {
+          origin: originInput,
+          destination: destInput,
+          travelMode: sdkPrimaryMode,
+          fields: cleanJobMode
+            ? ['distanceMeters', 'durationMillis']
+            : ['distanceMeters'],
+          internalUsageAttributionIds: ['gmp_mcp_codeassist_v1_aistudio'],
+        };
+
+        if (
+          primaryTravelMode === 'DRIVING' ||
+          primaryTravelMode === 'TWO_WHEELER'
+        ) {
+          primaryRequest.routingPreference = trafficAwarePref;
+          primaryRequest.departureTime = new Date();
+        } else if (primaryTravelMode === 'TRANSIT') {
+          primaryRequest.departureTime = new Date();
+        }
+
+        let response: {
+          routes?: Array<{ distanceMeters?: number; durationMillis?: number }>;
+        } = {};
+        try {
+          response = await RouteClass.computeRoutes(primaryRequest);
+        } catch (primaryErr) {
+          // If TWO_WHEELER or TRANSIT is unsupported in this area, fall through to DRIVING fallback below
+          if (primaryTravelMode === 'DRIVING') {
+            throw primaryErr;
+          }
+        }
+
+        let route = response?.routes?.[0];
+        let usedFallbackDriving = false;
+
+        if (
+          (!route || !route.distanceMeters) &&
+          primaryTravelMode !== 'DRIVING'
+        ) {
+          response = await RouteClass.computeRoutes({
+            origin: originInput,
+            destination: destInput,
+            travelMode: sdkDrivingMode,
+            routingPreference: trafficAwarePref,
+            departureTime: new Date(),
+            fields: cleanJobMode
+              ? ['distanceMeters', 'durationMillis']
+              : ['distanceMeters'],
+            internalUsageAttributionIds: ['gmp_mcp_codeassist_v1_aistudio'],
+          });
+          route = response?.routes?.[0];
+          usedFallbackDriving = true;
+        }
+
+        if (cancelled) return;
+
+        if (
+          route &&
+          typeof route.distanceMeters === 'number' &&
+          route.distanceMeters > 0
+        ) {
+          const distanceKmNumber = route.distanceMeters / 1000;
+          let durationMinutesText = '';
+          let exactDuration = !usedFallbackDriving;
+
+          if (cleanJobMode) {
+            if (
+              !usedFallbackDriving &&
+              typeof route.durationMillis === 'number' &&
+              route.durationMillis > 0
+            ) {
+              durationMinutesText = String(
+                Math.max(1, Math.round(route.durationMillis / 60000))
+              );
+              exactDuration = true;
+            } else if (
+              usedFallbackDriving &&
+              primaryTravelMode === 'TWO_WHEELER' &&
+              typeof route.durationMillis === 'number' &&
+              route.durationMillis > 0
+            ) {
+              durationMinutesText = String(
+                Math.max(1, Math.round((route.durationMillis / 60000) * 0.9))
+              );
+              exactDuration = true;
+            } else {
+              durationMinutesText = String(
+                estimateMinutesFromDistance(distanceKmNumber, cleanJobMode)
+              );
+              exactDuration = false;
+            }
+          }
+
+          onResolved(job.requestId, {
+            distanceKm: formatDistanceKm(distanceKmNumber),
+            durationMinutes: durationMinutesText,
+            exactRoute: exactDuration,
+            originCoords,
+            destCoords,
+          });
+          return;
+        }
+
+        onFailed(job.requestId, {
+          ...job,
+          homeCoords: originCoords,
+          schoolCoords: destCoords,
+        });
+      } catch (err: unknown) {
+        const msg = String(err || '');
+        if (
+          msg.includes('OVER_QUERY_LIMIT') ||
+          msg.includes('RESOURCE_EXHAUSTED') ||
+          msg.includes('QuotaExceededError') ||
+          msg.includes('429')
+        ) {
+          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+        }
+        if (!cancelled) {
+          onFailed(job.requestId, job);
+        }
+      }
+    };
+
+    void runCompute();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [routesLib, placesLib, job, onResolvedSchool, onResolved, onFailed]);
+
+  return null;
+};
 
 const isKnownText = (val?: string): boolean => {
   const clean = (val || '').trim();
@@ -270,14 +566,63 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
   savedStudent,
   onChangeStudent,
   mode = 'self',
+  settings,
   schoolClasses = [],
   counselorNames = [],
 }) => {
+  const mapsApiKey =
+    (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ||
+    '';
+
   const [activeSection, setActiveSection] = useState<PerwalianSectionId>('A');
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
+  const [commuteStatus, setCommuteStatus] = useState<string | null>(null);
+  const [isComputingRoute, setIsComputingRoute] = useState(false);
+  const [routeJob, setRouteJob] = useState<RouteEstimatorJob | null>(null);
   const [showMapPicker, setShowMapPicker] = useState(false);
+  const [autoSchoolLocation, setAutoSchoolLocation] = useState<{
+    coords: LatLngPoint;
+    label: string;
+  } | null>(null);
+  const routeRequestIdRef = useRef(0);
+  const autoDistanceSourceRef = useRef<
+    'none' | 'mode-default' | 'coords' | 'osrm-route' | 'google-routes' | 'existing-distance' | 'manual'
+  >('none');
+  const autoDurationRef = useRef(false);
   const p = student.perwalian || {};
   const isSelf = mode === 'self';
+
+  const adminSchoolCoords = useMemo(() => resolveSchoolCoords(settings), [settings]);
+  const schoolDisplayName = useMemo(() => buildSchoolDisplayName(settings), [settings]);
+  const schoolSearchQueries = useMemo(
+    () => buildSchoolSearchQueries(settings),
+    [settings]
+  );
+  const activeSchoolCoords = adminSchoolCoords || autoSchoolLocation?.coords || null;
+
+  useEffect(() => {
+    if (adminSchoolCoords || autoSchoolLocation) return;
+    if (activeSection !== 'B' && activeSection !== 'ALL' && !showMapPicker) return;
+    let cancelled = false;
+    resolveSchoolLocationApi({ queries: schoolSearchQueries })
+      .then((res) => {
+        if (cancelled) return;
+        setAutoSchoolLocation({
+          coords: { lat: res.lat, lng: res.lng },
+          label: res.label,
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    adminSchoolCoords,
+    autoSchoolLocation,
+    activeSection,
+    showMapPicker,
+    schoolSearchQueries,
+  ]);
 
   const baseline = savedStudent || student;
   const baselineBirth = splitTempatTanggalLahir(
@@ -350,6 +695,264 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
     }));
   };
 
+  const runServerCommuteFallback = async (
+    requestId: number,
+    jobInfo: {
+      mode: string;
+      homeCoords: LatLngPoint | null;
+      homeAddress: string;
+      schoolCoords: LatLngPoint | null;
+      schoolQueries: string[];
+    }
+  ) => {
+    const cleanJobMode = jobInfo.mode.trim();
+    try {
+      const res = await estimateCommuteApi({
+        homeLat: jobInfo.homeCoords?.lat,
+        homeLng: jobInfo.homeCoords?.lng,
+        homeAddress: jobInfo.homeAddress,
+        schoolLat: jobInfo.schoolCoords?.lat,
+        schoolLng: jobInfo.schoolCoords?.lng,
+        schoolQueries: jobInfo.schoolQueries,
+        mode: cleanJobMode,
+      });
+      if (requestId !== routeRequestIdRef.current) return;
+
+      if (!adminSchoolCoords && res.destination) {
+        setAutoSchoolLocation({
+          coords: res.destination,
+          label: res.schoolLabel || schoolDisplayName,
+        });
+      }
+
+      autoDistanceSourceRef.current = res.routeSource;
+      if (cleanJobMode && res.durationMinutes) {
+        autoDurationRef.current = true;
+      }
+      onChangeStudent((prev) => ({
+        ...prev,
+        perwalian: {
+          ...(prev.perwalian || {}),
+          ...(cleanJobMode ? { modaTransportasi: cleanJobMode } : {}),
+          jarakTempuhKm: res.distanceKm,
+          ...(cleanJobMode && res.durationMinutes
+            ? { waktuTempuhMenit: res.durationMinutes }
+            : {}),
+        },
+      }));
+      const schoolTag = adminSchoolCoords
+        ? `${schoolDisplayName} (diatur Admin)`
+        : schoolDisplayName;
+      if (!cleanJobMode) {
+        setCommuteStatus(
+          `Jarak rumah ke ${schoolTag} (${res.destination.lat.toFixed(
+            5
+          )}, ${res.destination.lng.toFixed(5)}) terisi otomatis ${
+            res.routeSource === 'osrm-route'
+              ? 'sesuai rute jalan'
+              : 'dari koordinat'
+          } (${res.distanceKm} km). Pilih Moda Transportasi untuk menghitung waktu tempuh nyata.`
+        );
+      } else {
+        setCommuteStatus(
+          `${
+            res.routeSource === 'osrm-route'
+              ? 'Terisi otomatis sesuai rute jalan'
+              : 'Terisi otomatis dari koordinat'
+          } (${res.distanceKm} km · ${res.durationMinutes} menit) menuju ${schoolTag} (${res.destination.lat.toFixed(
+            5
+          )}, ${res.destination.lng.toFixed(5)}).`
+        );
+      }
+    } catch {
+      if (requestId !== routeRequestIdRef.current) return;
+      if (jobInfo.homeCoords && jobInfo.schoolCoords) {
+        const fallback = computeImmediateCommuteEstimate({
+          mode: cleanJobMode,
+          perwalian: {
+            ...(student.perwalian || {}),
+            koordinatLat: String(jobInfo.homeCoords.lat),
+            koordinatLng: String(jobInfo.homeCoords.lng),
+          },
+          settings,
+          resolvedSchoolCoords: jobInfo.schoolCoords,
+          allowModeDefaultFallback: false,
+        });
+        if (fallback) {
+          autoDistanceSourceRef.current = fallback.source;
+          if (cleanJobMode && fallback.waktuTempuhMenit) {
+            autoDurationRef.current = true;
+          }
+          onChangeStudent((prev) => ({
+            ...prev,
+            perwalian: {
+              ...(prev.perwalian || {}),
+              jarakTempuhKm: fallback.jarakTempuhKm,
+              ...(cleanJobMode && fallback.waktuTempuhMenit
+                ? { waktuTempuhMenit: fallback.waktuTempuhMenit }
+                : {}),
+            },
+          }));
+          setCommuteStatus(
+            cleanJobMode
+              ? `Terisi otomatis dari koordinat rumah ke ${schoolDisplayName} (${fallback.jarakTempuhKm} km · ${fallback.waktuTempuhMenit} menit).`
+              : `Jarak rumah ke ${schoolDisplayName} terisi otomatis dari koordinat (${fallback.jarakTempuhKm} km). Pilih Moda Transportasi untuk waktu tempuh nyata.`
+          );
+        }
+      } else {
+        setCommuteStatus(
+          `Titik rumah atau koordinat ${schoolDisplayName} belum lengkap. Pilih titik rumah di peta untuk menghitung jarak akurat.`
+        );
+      }
+    } finally {
+      if (requestId === routeRequestIdRef.current) {
+        setIsComputingRoute(false);
+        setRouteJob(null);
+      }
+    }
+  };
+
+  const triggerCommuteAutoFill = (
+    nextTransportMode: string,
+    nextPerwalian: StudentPerwalianData,
+    opts?: { preserveManualDistance?: boolean }
+  ) => {
+    const cleanMode = nextTransportMode.trim();
+    const homeCoords = resolveHomeCoords(nextPerwalian);
+    const homeAddress = resolveHomeAddressText(student, nextPerwalian);
+    const schoolCoords = activeSchoolCoords;
+
+    if (!cleanMode && !homeCoords && !homeAddress) {
+      setCommuteStatus(null);
+      setRouteJob(null);
+      setIsComputingRoute(false);
+      return;
+    }
+
+    const preserveExistingDistance =
+      opts?.preserveManualDistance ??
+      (autoDistanceSourceRef.current === 'manual' ||
+        autoDistanceSourceRef.current === 'osrm-route' ||
+        autoDistanceSourceRef.current === 'google-routes');
+
+    const rawExistingKm = (nextPerwalian.jarakTempuhKm || '')
+      .trim()
+      .replace(',', '.');
+    const parsedExistingKm = Number.parseFloat(rawExistingKm);
+    const hasValidExistingKm =
+      Number.isFinite(parsedExistingKm) && parsedExistingKm > 0;
+
+    if (
+      cleanMode &&
+      preserveExistingDistance &&
+      hasValidExistingKm
+    ) {
+      const immediateMins = estimateMinutesFromDistance(
+        parsedExistingKm,
+        cleanMode
+      );
+      autoDurationRef.current = true;
+      onChangeStudent((prev) => ({
+        ...prev,
+        perwalian: {
+          ...(prev.perwalian || {}),
+          modaTransportasi: cleanMode,
+          jarakTempuhKm: formatDistanceKm(parsedExistingKm),
+          waktuTempuhMenit: String(immediateMins),
+        },
+      }));
+      setCommuteStatus(
+        homeCoords || homeAddress
+          ? `Menghitung waktu tempuh nyata ${cleanMode} untuk jarak ${formatDistanceKm(parsedExistingKm)} km...`
+          : `Waktu tempuh terisi otomatis (${immediateMins} menit) berdasarkan jarak ${formatDistanceKm(parsedExistingKm)} km.`
+      );
+    } else {
+      const immediate = computeImmediateCommuteEstimate({
+        mode: cleanMode,
+        perwalian: nextPerwalian,
+        settings,
+        resolvedSchoolCoords: schoolCoords,
+        preserveExistingDistance,
+        allowModeDefaultFallback: Boolean(cleanMode) && !homeCoords && !homeAddress,
+      });
+
+      if (immediate) {
+        autoDistanceSourceRef.current = immediate.source;
+        if (cleanMode && immediate.waktuTempuhMenit) {
+          autoDurationRef.current = true;
+        }
+        onChangeStudent((prev) => ({
+          ...prev,
+          perwalian: {
+            ...(prev.perwalian || {}),
+            ...(cleanMode ? { modaTransportasi: cleanMode } : {}),
+            jarakTempuhKm: immediate.jarakTempuhKm,
+            ...(cleanMode && immediate.waktuTempuhMenit
+              ? { waktuTempuhMenit: immediate.waktuTempuhMenit }
+              : {}),
+          },
+        }));
+
+        if (!cleanMode) {
+          setCommuteStatus(
+            `Jarak awal ke ${schoolDisplayName} (${immediate.jarakTempuhKm} km). Menyempurnakan jarak rute jalan...`
+          );
+        } else if (immediate.source === 'coords' && immediate.schoolCoords) {
+          setCommuteStatus(
+            `Estimasi ke ${schoolDisplayName} (${immediate.jarakTempuhKm} km · ${immediate.waktuTempuhMenit} menit). Menghitung rute & waktu tempuh nyata...`
+          );
+        } else if (immediate.source === 'existing-distance') {
+          setCommuteStatus(
+            `Waktu tempuh terisi otomatis (${immediate.waktuTempuhMenit} menit) berdasarkan jarak ${immediate.jarakTempuhKm} km.`
+          );
+        } else {
+          setCommuteStatus(
+            `Estimasi standar ${cleanMode} (${immediate.jarakTempuhKm} km · ${immediate.waktuTempuhMenit} menit). Tandai titik rumah di peta untuk jarak & waktu nyata ke ${schoolDisplayName}.`
+          );
+        }
+      } else {
+        if (cleanMode) {
+          onChangeStudent((prev) => ({
+            ...prev,
+            perwalian: {
+              ...(prev.perwalian || {}),
+              modaTransportasi: cleanMode,
+            },
+          }));
+        }
+        setCommuteStatus(
+          cleanMode
+            ? `Menghitung jarak & waktu tempuh nyata dari rumah ke ${schoolDisplayName}...`
+            : `Menghitung jarak akurat dari rumah ke ${schoolDisplayName}...`
+        );
+      }
+    }
+
+    if (!homeCoords && !homeAddress) {
+      setIsComputingRoute(false);
+      setRouteJob(null);
+      return;
+    }
+
+    const requestId = ++routeRequestIdRef.current;
+    const jobPayload: RouteEstimatorJob = {
+      requestId,
+      homeCoords,
+      homeAddress,
+      schoolCoords,
+      schoolQueries: schoolSearchQueries,
+      mode: cleanMode,
+    };
+    setIsComputingRoute(true);
+
+    if (mapsApiKey) {
+      setRouteJob(jobPayload);
+    } else {
+      setRouteJob(null);
+      void runServerCommuteFallback(requestId, jobPayload);
+    }
+  };
+
   const handleCaptureGps = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setGpsStatus('Browser/perangkat tidak mendukung pengambilan koordinat GPS otomatis.');
@@ -361,6 +964,12 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
         const lat = pos.coords.latitude.toFixed(6);
         const lng = pos.coords.longitude.toFixed(6);
         const mapsUrl = `https://www.google.com/maps?q=${lat},${lng}`;
+        const nextPerwalian: StudentPerwalianData = {
+          ...(student.perwalian || {}),
+          koordinatLat: lat,
+          koordinatLng: lng,
+          googleMapsUrl: mapsUrl,
+        };
         onChangeStudent((prev) => ({
           ...prev,
           perwalian: {
@@ -371,6 +980,11 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
           },
         }));
         setGpsStatus(`Koordinat berhasil diambil (${lat}, ${lng}).`);
+        triggerCommuteAutoFill(
+          nextPerwalian.modaTransportasi || '',
+          nextPerwalian,
+          { preserveManualDistance: false }
+        );
       },
       () => {
         setGpsStatus(
@@ -1014,8 +1628,22 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
                   </label>
                   <input
                     value={p.koordinatLat || ''}
-                    onChange={(e) => setP('koordinatLat', e.target.value)}
-                    placeholder="Contoh: -7.795580"
+                    onChange={(e) => {
+                      const nextLat = e.target.value;
+                      const nextPerwalian: StudentPerwalianData = {
+                        ...p,
+                        koordinatLat: nextLat,
+                      };
+                      setP('koordinatLat', nextLat);
+                      if (resolveHomeCoords(nextPerwalian)) {
+                        triggerCommuteAutoFill(
+                          nextPerwalian.modaTransportasi || '',
+                          nextPerwalian,
+                          { preserveManualDistance: false }
+                        );
+                      }
+                    }}
+                    placeholder="Contoh: -6.811630"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs"
                   />
                 </div>
@@ -1025,8 +1653,22 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
                   </label>
                   <input
                     value={p.koordinatLng || ''}
-                    onChange={(e) => setP('koordinatLng', e.target.value)}
-                    placeholder="Contoh: 110.369490"
+                    onChange={(e) => {
+                      const nextLng = e.target.value;
+                      const nextPerwalian: StudentPerwalianData = {
+                        ...p,
+                        koordinatLng: nextLng,
+                      };
+                      setP('koordinatLng', nextLng);
+                      if (resolveHomeCoords(nextPerwalian)) {
+                        triggerCommuteAutoFill(
+                          nextPerwalian.modaTransportasi || '',
+                          nextPerwalian,
+                          { preserveManualDistance: false }
+                        );
+                      }
+                    }}
+                    placeholder="Contoh: 110.851470"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs"
                   />
                 </div>
@@ -1037,8 +1679,41 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
                   <input
                     type="text"
                     value={p.googleMapsUrl || ''}
-                    onChange={(e) => setP('googleMapsUrl', e.target.value)}
-                    placeholder="https://maps.google.com/?q=-7.795580,110.369490 atau link share Google Maps"
+                    onChange={(e) => {
+                      const nextUrl = e.target.value;
+                      const extracted = extractCoordsFromMapsUrl(nextUrl);
+                      const nextPerwalian: StudentPerwalianData = {
+                        ...p,
+                        googleMapsUrl: nextUrl,
+                        ...(extracted
+                          ? {
+                              koordinatLat: extracted.lat.toFixed(6),
+                              koordinatLng: extracted.lng.toFixed(6),
+                            }
+                          : {}),
+                      };
+                      onChangeStudent((prev) => ({
+                        ...prev,
+                        perwalian: {
+                          ...(prev.perwalian || {}),
+                          googleMapsUrl: nextUrl,
+                          ...(extracted
+                            ? {
+                                koordinatLat: extracted.lat.toFixed(6),
+                                koordinatLng: extracted.lng.toFixed(6),
+                              }
+                            : {}),
+                        },
+                      }));
+                      if (extracted) {
+                        triggerCommuteAutoFill(
+                          nextPerwalian.modaTransportasi || '',
+                          nextPerwalian,
+                          { preserveManualDistance: false }
+                        );
+                      }
+                    }}
+                    placeholder="https://maps.google.com/?q=-6.811200,110.851500 atau link share Google Maps"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
                   />
                 </div>
@@ -1051,7 +1726,38 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
               </label>
               <input
                 value={p.jarakTempuhKm || ''}
-                onChange={(e) => setP('jarakTempuhKm', e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  autoDistanceSourceRef.current = val.trim() ? 'manual' : 'none';
+                  const parsedKm = Number.parseFloat(
+                    val.trim().replace(',', '.')
+                  );
+                  if (
+                    p.modaTransportasi &&
+                    Number.isFinite(parsedKm) &&
+                    parsedKm > 0 &&
+                    (!p.waktuTempuhMenit?.trim() || autoDurationRef.current)
+                  ) {
+                    const mins = estimateMinutesFromDistance(
+                      parsedKm,
+                      p.modaTransportasi
+                    );
+                    autoDurationRef.current = true;
+                    onChangeStudent((prev) => ({
+                      ...prev,
+                      perwalian: {
+                        ...(prev.perwalian || {}),
+                        jarakTempuhKm: val,
+                        waktuTempuhMenit: String(mins),
+                      },
+                    }));
+                    setCommuteStatus(
+                      `Waktu tempuh disesuaikan otomatis (${mins} menit) untuk jarak ${val.trim()} km.`
+                    );
+                  } else {
+                    setP('jarakTempuhKm', val);
+                  }
+                }}
                 placeholder="Contoh: 3.5"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
               />
@@ -1063,19 +1769,62 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
               </label>
               <input
                 value={p.waktuTempuhMenit || ''}
-                onChange={(e) => setP('waktuTempuhMenit', e.target.value)}
+                onChange={(e) => {
+                  autoDurationRef.current = false;
+                  setP('waktuTempuhMenit', e.target.value);
+                }}
                 placeholder="Contoh: 15"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                13. Moda Transportasi Utama ke Sekolah
-              </label>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  13. Moda Transportasi Utama ke Sekolah
+                </label>
+                {(p.modaTransportasi || resolveHomeCoords(p)) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerCommuteAutoFill(p.modaTransportasi || '', p, {
+                        preserveManualDistance: false,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-teal-700 hover:bg-teal-50"
+                  >
+                    {isComputingRoute ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3 w-3" />
+                    )}
+                    {p.modaTransportasi
+                      ? 'Hitung Ulang Jarak & Waktu'
+                      : 'Hitung Ulang Jarak'}
+                  </button>
+                )}
+              </div>
               <select
                 value={p.modaTransportasi || ''}
-                onChange={(e) => setP('modaTransportasi', e.target.value)}
+                onChange={(e) => {
+                  const nextMode = e.target.value;
+                  if (!nextMode) {
+                    setP('modaTransportasi', '');
+                    if (resolveHomeCoords(p)) {
+                      triggerCommuteAutoFill('', {
+                        ...p,
+                        modaTransportasi: '',
+                      });
+                    } else {
+                      setCommuteStatus(null);
+                    }
+                    return;
+                  }
+                  triggerCommuteAutoFill(nextMode, {
+                    ...p,
+                    modaTransportasi: nextMode,
+                  });
+                }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
               >
                 <option value="">-- Pilih Moda Transportasi --</option>
@@ -1086,6 +1835,44 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
                 <option value="Sepeda motor pribadi">Sepeda motor pribadi</option>
                 <option value="Lainnya">Lainnya</option>
               </select>
+              {commuteStatus && (
+                <p className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-teal-700">
+                  {isComputingRoute && (
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                  )}
+                  <span>{commuteStatus}</span>
+                </p>
+              )}
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600">
+                <span>
+                  Titik tujuan sekolah:{' '}
+                  <strong className="text-slate-800">{schoolDisplayName}</strong>
+                  {activeSchoolCoords ? (
+                    <span className="ml-1 font-mono text-slate-700">
+                      ({activeSchoolCoords.lat.toFixed(6)},{' '}
+                      {activeSchoolCoords.lng.toFixed(6)})
+                      {adminSchoolCoords ? ' · Diatur Admin' : ' · Pencarian Otomatis'}
+                    </span>
+                  ) : (
+                    <span className="ml-1 text-slate-500">
+                      (koordinat otomatis saat hitung rute)
+                    </span>
+                  )}
+                </span>
+                {activeSchoolCoords && (
+                  <a
+                    href={`https://www.google.com/maps?q=${encodeURIComponent(
+                      `${activeSchoolCoords.lat.toFixed(6)},${activeSchoolCoords.lng.toFixed(6)}`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Lihat Titik Sekolah
+                  </a>
+                )}
+              </div>
             </div>
           </div>
         </section>
@@ -1772,8 +2559,25 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
         initialLat={p.koordinatLat}
         initialLng={p.koordinatLng}
         initialAddressHint={addressSearchHint}
+        fallbackCenter={activeSchoolCoords}
+        autoSearchCenterQuery={schoolSearchQueries[0] || buildSchoolAddressText(settings)}
+        referenceMarker={
+          activeSchoolCoords
+            ? {
+                lat: activeSchoolCoords.lat,
+                lng: activeSchoolCoords.lng,
+                title: schoolDisplayName,
+              }
+            : null
+        }
         onClose={() => setShowMapPicker(false)}
         onConfirm={(loc) => {
+          const nextPerwalian: StudentPerwalianData = {
+            ...(student.perwalian || {}),
+            koordinatLat: loc.lat,
+            koordinatLng: loc.lng,
+            googleMapsUrl: loc.googleMapsUrl,
+          };
           onChangeStudent((prev) => ({
             ...prev,
             perwalian: {
@@ -1786,8 +2590,72 @@ export const StudentPerwalianSections: React.FC<StudentPerwalianSectionsProps> =
           setGpsStatus(
             `Titik lokasi dipilih dari peta (${loc.lat}, ${loc.lng}).`
           );
+          triggerCommuteAutoFill(
+            nextPerwalian.modaTransportasi || '',
+            nextPerwalian,
+            { preserveManualDistance: false }
+          );
         }}
       />
+
+      {mapsApiKey && routeJob && (
+        <APIProvider
+          apiKey={mapsApiKey}
+          libraries={['marker', 'places', 'routes']}
+          language="id"
+          region="ID"
+        >
+          <GoogleRoutesCommuteRunner
+            job={routeJob}
+            onResolvedSchool={(coords, label) => {
+              if (!adminSchoolCoords) {
+                setAutoSchoolLocation({ coords, label });
+              }
+            }}
+            onResolved={(reqId, res) => {
+              if (reqId !== routeRequestIdRef.current) return;
+              autoDistanceSourceRef.current = 'google-routes';
+              if (res.durationMinutes) {
+                autoDurationRef.current = true;
+              }
+              setIsComputingRoute(false);
+              setRouteJob(null);
+              onChangeStudent((prev) => ({
+                ...prev,
+                perwalian: {
+                  ...(prev.perwalian || {}),
+                  jarakTempuhKm: res.distanceKm,
+                  ...(res.durationMinutes
+                    ? { waktuTempuhMenit: res.durationMinutes }
+                    : {}),
+                },
+              }));
+              const coordSuffix =
+                res.originCoords && res.destCoords
+                  ? ` (${res.originCoords.lat.toFixed(5)}, ${res.originCoords.lng.toFixed(
+                      5
+                    )} → ${res.destCoords.lat.toFixed(5)}, ${res.destCoords.lng.toFixed(5)})`
+                  : '';
+              if (!res.durationMinutes) {
+                setCommuteStatus(
+                  `Jarak ke ${schoolDisplayName} terisi otomatis via rute Google Maps (${res.distanceKm} km)${coordSuffix}. Pilih Moda Transportasi untuk menghitung waktu tempuh nyata.`
+                );
+              } else {
+                setCommuteStatus(
+                  res.exactRoute
+                    ? `Terisi otomatis via rute nyata Google Maps (${res.distanceKm} km · ${res.durationMinutes} menit)${coordSuffix}.`
+                    : `Terisi otomatis via jarak rute Google Maps (${res.distanceKm} km · estimasi ${res.durationMinutes} menit)${coordSuffix}.`
+                );
+              }
+            }}
+            onFailed={(reqId, failedJob) => {
+              if (reqId !== routeRequestIdRef.current) return;
+              setRouteJob(null);
+              void runServerCommuteFallback(reqId, failedJob);
+            }}
+          />
+        </APIProvider>
+      )}
     </div>
   );
 };

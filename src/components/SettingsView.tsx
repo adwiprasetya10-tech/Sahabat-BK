@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { APIProvider, useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
   AlignCenter,
   AlignJustify,
@@ -8,12 +9,18 @@ import {
   ArrowLeftRight,
   ArrowUp,
   CheckCircle2,
+  Crosshair,
   Database,
+  ExternalLink,
   Layers,
+  Loader2,
+  Map as MapIcon,
+  MapPin,
   Move,
   Plus,
   RotateCcw,
   Save,
+  Search,
   Stamp,
   Trash2,
   Upload,
@@ -21,6 +28,14 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { ALL_CLASSES } from '../data/seedData';
+import { resolveSchoolLocationApi } from '../services/apiClient';
+import {
+  buildSchoolAddressText,
+  buildSchoolDisplayName,
+  buildSchoolSearchQueries,
+  extractCoordsFromMapsUrl,
+  parseLatLngPair,
+} from '../utils/commuteCalculator';
 import {
   AppSettings,
   CloudConfig,
@@ -50,6 +65,7 @@ import {
   sanitizeLegacySignatureSettings,
   SIGNATURE_FONT_FAMILIES,
 } from '../utils/signatureUtils';
+import { MapLocationPickerModal } from './MapLocationPickerModal';
 import { ResilientImage } from './ResilientImage';
 import {
   SelectedCanvasItem,
@@ -63,12 +79,72 @@ interface SettingsViewProps {
   onOpenCloudConfig: () => void;
 }
 
+const GooglePlacesSchoolLookupRunner: React.FC<{
+  queries: string[];
+  onResolved: (loc: { lat: string; lng: string; label: string }) => void;
+  onFallbackNeeded: () => void;
+}> = ({ queries, onResolved, onFallbackNeeded }) => {
+  const placesLib = useMapsLibrary('places');
+
+  useEffect(() => {
+    if (!placesLib) return;
+    let cancelled = false;
+
+    const runLookup = async () => {
+      for (const query of queries) {
+        try {
+          const { places } = await placesLib.Place.searchByText({
+            textQuery: query,
+            fields: ['location', 'displayName', 'formattedAddress'],
+            region: 'id',
+            maxResultCount: 1,
+            internalUsageAttributionIds: ['gmp_mcp_codeassist_v1_aistudio'],
+          });
+          if (cancelled) return;
+          const place = places?.[0];
+          if (place?.location) {
+            onResolved({
+              lat: place.location.lat().toFixed(6),
+              lng: place.location.lng().toFixed(6),
+              label: place.formattedAddress || place.displayName || query,
+            });
+            return;
+          }
+        } catch (err: unknown) {
+          const msg = String(err || '');
+          if (
+            msg.includes('OVER_QUERY_LIMIT') ||
+            msg.includes('RESOURCE_EXHAUSTED') ||
+            msg.includes('QuotaExceededError') ||
+            msg.includes('429')
+          ) {
+            window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+          }
+        }
+      }
+      if (!cancelled) {
+        onFallbackNeeded();
+      }
+    };
+
+    void runLookup();
+    return () => {
+      cancelled = true;
+    };
+  }, [placesLib, queries, onResolved, onFallbackNeeded]);
+
+  return null;
+};
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   cloudConfig,
   onSaveSettings,
   onOpenCloudConfig,
 }) => {
+  const mapsApiKey =
+    (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ||
+    '';
   const [draft, setDraft] = useState<AppSettings>(() => {
     const clean = sanitizeLegacySignatureSettings(settings);
     return {
@@ -89,6 +165,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   >('stamp');
   const [selectedCanvasItem, setSelectedCanvasItem] =
     useState<SelectedCanvasItem>(null);
+  const [showSchoolMapPicker, setShowSchoolMapPicker] = useState(false);
+  const [schoolGpsMsg, setSchoolGpsMsg] = useState<string | null>(null);
+  const [schoolMapsPaste, setSchoolMapsPaste] = useState('');
+  const [isResolvingSchool, setIsResolvingSchool] = useState(false);
+  const [placesLookupQueries, setPlacesLookupQueries] = useState<string[] | null>(
+    null
+  );
 
   useEffect(() => {
     if (!isDirty) {
@@ -515,6 +598,171 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="hidden"
                 />
               </label>
+            </div>
+          </div>
+
+          <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                  <MapPin className="h-3.5 w-3.5 text-teal-700" />
+                  Titik Koordinat Lokasi Sekolah ({buildSchoolDisplayName(draft)})
+                </span>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Digunakan sebagai titik tujuan perhitungan jarak (km) &amp; waktu tempuh (menit) dari titik rumah siswa.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isResolvingSchool}
+                  onClick={async () => {
+                    const queries = buildSchoolSearchQueries(draft);
+                    setIsResolvingSchool(true);
+                    setSchoolGpsMsg(
+                      `Mencari koordinat ${buildSchoolDisplayName(draft)}...`
+                    );
+                    if (mapsApiKey) {
+                      setPlacesLookupQueries(queries);
+                      return;
+                    }
+                    try {
+                      const res = await resolveSchoolLocationApi({
+                        queries,
+                        ignoreSaved: true,
+                      });
+                      const lat = res.lat.toFixed(6);
+                      const lng = res.lng.toFixed(6);
+                      updateDraft((p) => ({ ...p, schoolLat: lat, schoolLng: lng }));
+                      setSchoolGpsMsg(
+                        `Koordinat ${buildSchoolDisplayName(draft)} ditemukan (${lat}, ${lng}) — ${res.label}. Klik Simpan Pengaturan untuk menerapkan.`
+                      );
+                    } catch (err) {
+                      setSchoolGpsMsg(
+                        err instanceof Error
+                          ? err.message
+                          : 'Lokasi sekolah belum ditemukan otomatis. Silakan pilih langsung di peta.'
+                      );
+                    } finally {
+                      setIsResolvingSchool(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-60"
+                >
+                  {isResolvingSchool ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Search className="h-3.5 w-3.5" />
+                  )}
+                  Cari Otomatis {buildSchoolDisplayName(draft)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSchoolMapPicker(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-teal-800"
+                >
+                  <MapIcon className="h-3.5 w-3.5" />
+                  Pilih Lokasi Sekolah di Peta
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+                      setSchoolGpsMsg('Perangkat/browser tidak mendukung GPS otomatis.');
+                      return;
+                    }
+                    setSchoolGpsMsg('Mengambil titik GPS lokasi sekolah...');
+                    navigator.geolocation.getCurrentPosition(
+                      (pos) => {
+                        const lat = pos.coords.latitude.toFixed(6);
+                        const lng = pos.coords.longitude.toFixed(6);
+                        updateDraft((p) => ({ ...p, schoolLat: lat, schoolLng: lng }));
+                        setSchoolGpsMsg(
+                          `Koordinat sekolah berhasil diambil (${lat}, ${lng}). Klik Simpan Pengaturan untuk menyimpan.`
+                        );
+                      },
+                      () => {
+                        setSchoolGpsMsg('Izin lokasi ditolak atau GPS belum aktif.');
+                      },
+                      { enableHighAccuracy: true, timeout: 8000 }
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-50"
+                >
+                  <Crosshair className="h-3.5 w-3.5" />
+                  Ambil GPS Sekolah
+                </button>
+                {parseLatLngPair(draft.schoolLat, draft.schoolLng) && (
+                  <a
+                    href={`https://www.google.com/maps?q=${encodeURIComponent(
+                      `${draft.schoolLat?.trim()},${draft.schoolLng?.trim()}`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 text-blue-600" />
+                    Cek di Google Maps
+                  </a>
+                )}
+              </div>
+            </div>
+            {schoolGpsMsg && (
+              <p className="text-[11px] font-medium text-slate-600">{schoolGpsMsg}</p>
+            )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Latitude Sekolah
+                </label>
+                <input
+                  type="text"
+                  value={draft.schoolLat || ''}
+                  onChange={(e) =>
+                    updateDraft((p) => ({ ...p, schoolLat: e.target.value }))
+                  }
+                  placeholder="Belum diatur — gunakan Cari Otomatis / Pilih di Peta"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Longitude Sekolah
+                </label>
+                <input
+                  type="text"
+                  value={draft.schoolLng || ''}
+                  onChange={(e) =>
+                    updateDraft((p) => ({ ...p, schoolLng: e.target.value }))
+                  }
+                  placeholder="Belum diatur — gunakan Cari Otomatis / Pilih di Peta"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Atau Tempel Tautan Google Maps Lokasi Sekolah
+                </label>
+                <input
+                  type="text"
+                  value={schoolMapsPaste}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSchoolMapsPaste(val);
+                    const extracted = extractCoordsFromMapsUrl(val);
+                    if (extracted) {
+                      const lat = extracted.lat.toFixed(6);
+                      const lng = extracted.lng.toFixed(6);
+                      updateDraft((p) => ({ ...p, schoolLat: lat, schoolLng: lng }));
+                      setSchoolGpsMsg(
+                        `Koordinat sekolah terbaca dari tautan (${lat}, ${lng}). Klik Simpan Pengaturan.`
+                      );
+                    }
+                  }}
+                  placeholder="Tempel link share Google Maps SMA Negeri 1 Kudus untuk mengisi Lat/Lng otomatis"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1623,6 +1871,78 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
       </div>
+
+      <MapLocationPickerModal
+        open={showSchoolMapPicker}
+        initialLat={draft.schoolLat}
+        initialLng={draft.schoolLng}
+        initialAddressHint={buildSchoolAddressText(draft)}
+        autoSearchCenterQuery={buildSchoolSearchQueries(draft)[0]}
+        autoSelectSearchOnEmpty={true}
+        title={`Pilih Titik Lokasi Sekolah (${buildSchoolDisplayName(draft)})`}
+        subtitle="Tandai lokasi sekolah pada peta sebagai titik tujuan perhitungan jarak & waktu tempuh siswa."
+        markerTitle={`${buildSchoolDisplayName(draft)} (seret untuk menyesuaikan)`}
+        onClose={() => setShowSchoolMapPicker(false)}
+        onConfirm={(loc) => {
+          updateDraft((p) => ({
+            ...p,
+            schoolLat: loc.lat,
+            schoolLng: loc.lng,
+          }));
+          setSchoolGpsMsg(
+            `Titik lokasi sekolah dipilih (${loc.lat}, ${loc.lng}). Jangan lupa klik Simpan Pengaturan.`
+          );
+        }}
+      />
+
+      {mapsApiKey && placesLookupQueries && (
+        <APIProvider
+          apiKey={mapsApiKey}
+          libraries={['places']}
+          language="id"
+          region="ID"
+        >
+          <GooglePlacesSchoolLookupRunner
+            queries={placesLookupQueries}
+            onResolved={(loc) => {
+              setPlacesLookupQueries(null);
+              setIsResolvingSchool(false);
+              updateDraft((p) => ({
+                ...p,
+                schoolLat: loc.lat,
+                schoolLng: loc.lng,
+              }));
+              setSchoolGpsMsg(
+                `Koordinat sekolah ditemukan (${loc.lat}, ${loc.lng}) — ${loc.label}. Jangan lupa klik Simpan Pengaturan.`
+              );
+            }}
+            onFallbackNeeded={async () => {
+              const queries = placesLookupQueries;
+              setPlacesLookupQueries(null);
+              try {
+                const res = await resolveSchoolLocationApi({
+                  queries: queries || undefined,
+                  ignoreSaved: true,
+                });
+                const lat = res.lat.toFixed(6);
+                const lng = res.lng.toFixed(6);
+                updateDraft((p) => ({ ...p, schoolLat: lat, schoolLng: lng }));
+                setSchoolGpsMsg(
+                  `Koordinat sekolah ditemukan (${lat}, ${lng}) — ${res.label}. Jangan lupa klik Simpan Pengaturan.`
+                );
+              } catch (err) {
+                setSchoolGpsMsg(
+                  err instanceof Error
+                    ? err.message
+                    : 'Lokasi sekolah belum ditemukan otomatis. Silakan pilih langsung di peta.'
+                );
+              } finally {
+                setIsResolvingSchool(false);
+              }
+            }}
+          />
+        </APIProvider>
+      )}
     </form>
   );
 };

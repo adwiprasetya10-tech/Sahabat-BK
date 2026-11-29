@@ -55,6 +55,12 @@ export const SignatureStudioCanvas: React.FC<SignatureStudioCanvasProps> = ({
     startYPct: number;
   } | null>(null);
 
+  const resizeOriginRef = useRef<{
+    item: 'stamp' | 'leftSignImg' | 'rightSignImg';
+    startClientX: number;
+    startScale: number;
+  } | null>(null);
+
   const startDrag = (
     e: React.PointerEvent,
     item: Exclude<SelectedCanvasItem, null>,
@@ -87,8 +93,8 @@ export const SignatureStudioCanvas: React.FC<SignatureStudioCanvasProps> = ({
     const dyPct = ((e.clientY - dragOriginRef.current.startClientY) / rect.height) * 100;
 
     const { item, startXPct, startYPct } = dragOriginRef.current;
-    const nextXPct = Number(clamp(startXPct + dxPct, -50, 120).toFixed(1));
-    const nextYPct = Number(clamp(startYPct + dyPct, -50, 120).toFixed(1));
+    const nextXPct = Number(clamp(startXPct + dxPct, -40, 120).toFixed(1));
+    const nextYPct = Number(clamp(startYPct + dyPct, -500, 150).toFixed(1));
 
     if (item === 'leftBlock' || item === 'rightBlock') {
       onChangeLayout({
@@ -114,6 +120,46 @@ export const SignatureStudioCanvas: React.FC<SignatureStudioCanvasProps> = ({
   const endDrag = () => {
     dragOriginRef.current = null;
     setDraggingItem(null);
+  };
+
+  const startResize = (
+    e: React.PointerEvent,
+    item: 'stamp' | 'leftSignImg' | 'rightSignImg',
+    startScale: number
+  ) => {
+    if (!editable) return;
+    e.stopPropagation();
+    e.preventDefault();
+    onSelectItem?.(item);
+    resizeOriginRef.current = {
+      item,
+      startClientX: e.clientX,
+      startScale,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const handleResizeMove = (e: React.PointerEvent) => {
+    if (!editable || !resizeOriginRef.current || !containerRef.current || !onChangeLayout) {
+      return;
+    }
+    const rect = containerRef.current.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const { item, startScale } = resizeOriginRef.current;
+    const dx = e.clientX - resizeOriginRef.current.startClientX;
+    const deltaScale = (dx / (rect.width * (SIGNATURE_OVERLAY_BASE_WIDTH_PCT / 100))) * 0.85;
+    const nextScale = Number(clamp(startScale + deltaScale, 0.3, 2.5).toFixed(2));
+    onChangeLayout({
+      ...layout,
+      [item]: {
+        ...layout[item],
+        scale: nextScale,
+      },
+    });
+  };
+
+  const endResize = () => {
+    resizeOriginRef.current = null;
   };
 
   const adjustScale = (
@@ -157,7 +203,7 @@ export const SignatureStudioCanvas: React.FC<SignatureStudioCanvasProps> = ({
         }}
         className={`absolute select-none ${
           editable
-            ? `cursor-grab active:cursor-grabbing rounded-sm transition-shadow ${
+            ? `cursor-grab active:cursor-grabbing rounded-sm transition-shadow print:outline-none print:bg-transparent ${
                 isSelected || isDragging
                   ? 'z-10 outline-2 outline-dashed outline-blue-600 bg-blue-50/20'
                   : 'z-10 outline-1 outline-dashed outline-slate-300/90 hover:outline-blue-400 hover:bg-slate-50/30'
@@ -166,7 +212,7 @@ export const SignatureStudioCanvas: React.FC<SignatureStudioCanvasProps> = ({
         }`}
       >
         {editable && (
-          <div className="pointer-events-none absolute -top-5 left-0 flex items-center gap-2 whitespace-nowrap rounded bg-white/95 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 shadow-2xs ring-1 ring-slate-200">
+          <div className="pointer-events-none absolute -top-5 left-0 flex items-center gap-2 whitespace-nowrap rounded bg-white/95 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 shadow-2xs ring-1 ring-slate-200 print:hidden">
             <span className="inline-flex items-center gap-1">
               <Move className="h-2.5 w-2.5" /> {label}
             </span>
@@ -233,10 +279,10 @@ export const SignatureStudioCanvas: React.FC<SignatureStudioCanvasProps> = ({
         }}
         className={`absolute select-none ${
           editable
-            ? `cursor-grab active:cursor-grabbing rounded-sm ${
+            ? `cursor-grab active:cursor-grabbing rounded-sm print:outline-none print:bg-transparent ${
                 isSelected || isDragging
                   ? 'z-30 outline-2 outline-blue-600 bg-blue-50/15'
-                  : 'z-20 outline-1 outline-dashed outline-transparent hover:outline-blue-400'
+                  : 'z-20 outline-1 outline-dashed outline-blue-300/80 hover:outline-blue-500'
               }`
             : 'z-20 pointer-events-none'
         }`}
@@ -244,7 +290,7 @@ export const SignatureStudioCanvas: React.FC<SignatureStudioCanvasProps> = ({
         {editable && isSelected && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute -top-7 left-0 z-40 flex items-center gap-1 rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-md whitespace-nowrap"
+            className="absolute -top-7 left-0 z-40 flex items-center gap-1 rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-md whitespace-nowrap print:hidden"
           >
             <span>{label}</span>
             <button
@@ -280,6 +326,20 @@ export const SignatureStudioCanvas: React.FC<SignatureStudioCanvasProps> = ({
           }}
           className="block h-auto w-full object-contain pointer-events-none"
         />
+
+        {editable && isSelected && (
+          <button
+            type="button"
+            aria-label={`Ubah ukuran ${label}`}
+            title="Seret sudut kanan bawah untuk ubah ukuran"
+            onPointerDown={(e) => startResize(e, keyName, asset.scale)}
+            onPointerMove={handleResizeMove}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            style={{ touchAction: 'none' }}
+            className="absolute -right-1.5 -bottom-1.5 z-40 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-white bg-blue-600 shadow-sm print:hidden"
+          />
+        )}
       </div>
     );
   };
@@ -298,14 +358,14 @@ export const SignatureStudioCanvas: React.FC<SignatureStudioCanvasProps> = ({
       style={{ height: `${layout.areaHeightPx}px` }}
       className={`relative w-full overflow-visible ${
         editable
-          ? 'rounded-lg border border-slate-300 bg-white shadow-inner'
+          ? 'rounded-lg border border-slate-300 bg-white/75 shadow-inner print:border-none print:bg-transparent print:shadow-none'
           : 'bg-transparent'
       }`}
     >
       {/* Subtle alignment grid in editable mode */}
       {editable && (
         <div
-          className="pointer-events-none absolute inset-0 overflow-hidden rounded-lg opacity-30"
+          className="pointer-events-none absolute inset-0 overflow-hidden rounded-lg opacity-30 print:hidden"
           style={{
             backgroundImage:
               'linear-gradient(to right, #e2e8f0 1px, transparent 1px), linear-gradient(to bottom, #e2e8f0 1px, transparent 1px)',

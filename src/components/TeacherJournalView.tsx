@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpenCheck,
   Check,
@@ -91,7 +91,53 @@ const CODE_OPTIONS: {
   },
 ];
 
-const JAM_KE_PRESETS = ['1 - 2', '3 - 4', '5 - 6', '7 - 8'];
+const JAM_KE_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+const JAM_KE_PRESETS = ['1 - 2', '3 - 4', '5 - 6', '7 - 8', '9 - 10'];
+
+const parseJamKeSelection = (raw: string): number[] => {
+  const selected = new Set<number>();
+  const parts = raw
+    .split(/[,;&]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  for (const part of parts) {
+    const rangeMatch = part.match(/^(\d{1,2})\s*[-–—]\s*(\d{1,2})$/);
+    if (rangeMatch) {
+      const start = Math.max(1, Math.min(10, Number(rangeMatch[1])));
+      const end = Math.max(1, Math.min(10, Number(rangeMatch[2])));
+      const [lo, hi] = start <= end ? [start, end] : [end, start];
+      for (let n = lo; n <= hi; n++) selected.add(n);
+    } else {
+      const singleMatch = part.match(/^(\d{1,2})$/);
+      if (singleMatch) {
+        const n = Number(singleMatch[1]);
+        if (n >= 1 && n <= 10) selected.add(n);
+      }
+    }
+  }
+  return Array.from(selected).sort((a, b) => a - b);
+};
+
+const formatJamKeSelection = (nums: number[]): string => {
+  if (nums.length === 0) return '';
+  const sorted = Array.from(new Set(nums))
+    .filter((n) => n >= 1 && n <= 10)
+    .sort((a, b) => a - b);
+  const ranges: string[] = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] === prev + 1) {
+      prev = sorted[i];
+    } else {
+      ranges.push(start === prev ? `${start}` : `${start} - ${prev}`);
+      start = sorted[i];
+      prev = sorted[i];
+    }
+  }
+  ranges.push(start === prev ? `${start}` : `${start} - ${prev}`);
+  return ranges.join(', ');
+};
 
 export const TeacherJournalView: React.FC<TeacherJournalViewProps> = ({
   db,
@@ -118,6 +164,9 @@ export const TeacherJournalView: React.FC<TeacherJournalViewProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [tanggal, setTanggal] = useState('2026-11-21');
   const [jamKe, setJamKe] = useState('1 - 2');
+  const [jamDropdownOpen, setJamDropdownOpen] = useState(false);
+  const jamDropdownRef = useRef<HTMLDivElement>(null);
+  const selectedJamNumbers = useMemo(() => parseJamKeSelection(jamKe), [jamKe]);
   const [selectedClass, setSelectedClass] = useState(allowedClasses[0] || 'X-1');
   const [mapel, setMapel] = useState('BK');
   const [materiPokok, setMateriPokok] = useState('');
@@ -130,6 +179,37 @@ export const TeacherJournalView: React.FC<TeacherJournalViewProps> = ({
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!jamDropdownOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        jamDropdownRef.current &&
+        !jamDropdownRef.current.contains(event.target as Node)
+      ) {
+        setJamDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setJamDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [jamDropdownOpen]);
+
+  const handleToggleJamNumber = (num: number) => {
+    const exists = selectedJamNumbers.includes(num);
+    const next = exists
+      ? selectedJamNumbers.filter((n) => n !== num)
+      : [...selectedJamNumbers, num].sort((a, b) => a - b);
+    setJamKe(formatJamKeSelection(next));
+  };
 
   useEffect(() => {
     if (!allowedClasses.includes(selectedClass) && allowedClasses.length > 0) {
@@ -249,6 +329,7 @@ export const TeacherJournalView: React.FC<TeacherJournalViewProps> = ({
   const resetForm = () => {
     setEditingId(null);
     setJamKe('1 - 2');
+    setJamDropdownOpen(false);
     setMapel('BK');
     setMateriPokok('');
     setKegiatanKelas('');
@@ -287,6 +368,10 @@ export const TeacherJournalView: React.FC<TeacherJournalViewProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!materiPokok.trim()) return;
+    if (!jamKe.trim()) {
+      setJamDropdownOpen(true);
+      return;
+    }
 
     const counselor =
       db.counselors.find((c) => c.id === counselorId) || db.counselors[0];
@@ -488,34 +573,108 @@ export const TeacherJournalView: React.FC<TeacherJournalViewProps> = ({
             />
           </div>
 
-          <div>
+          <div ref={jamDropdownRef} className="relative">
             <label className="mb-1 block text-xs font-semibold text-slate-700">
               Masukkan Jam Ke <span className="text-rose-600">*</span>
             </label>
-            <input
-              type="text"
-              required
-              value={jamKe}
-              onChange={(e) => setJamKe(e.target.value)}
-              placeholder="Contoh: 1 - 2"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
-            />
-            <div className="mt-1.5 flex flex-wrap gap-1">
-              {JAM_KE_PRESETS.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setJamKe(preset)}
-                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
-                    jamKe === preset
-                      ? 'border-blue-600 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={() => setJamDropdownOpen((prev) => !prev)}
+              aria-expanded={jamDropdownOpen}
+              aria-haspopup="listbox"
+              className={`flex w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left text-xs font-semibold transition-colors focus:outline-none ${
+                !jamKe.trim()
+                  ? 'border-rose-400 text-rose-600 focus:border-rose-500'
+                  : jamDropdownOpen
+                  ? 'border-blue-500 text-slate-900 ring-2 ring-blue-100'
+                  : 'border-slate-300 text-slate-900 hover:border-blue-400'
+              }`}
+            >
+              <span className="truncate font-mono">
+                {jamKe.trim() ? `Jam ke ${jamKe}` : 'Pilih Jam (1 - 10)'}
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${
+                  jamDropdownOpen ? 'rotate-180 text-blue-600' : ''
+                }`}
+              />
+            </button>
+
+            {jamDropdownOpen && (
+              <div className="absolute left-0 top-full z-30 mt-1.5 w-full min-w-[250px] rounded-xl border border-slate-200 bg-white p-3 shadow-[0_14px_32px_-8px_rgba(15,23,42,0.18)] sm:w-[290px]">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-700">
+                    Pilih Jam Ke (Multi-select 1–10)
+                  </span>
+                  {selectedJamNumbers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setJamKe('')}
+                      className="text-[11px] font-semibold text-rose-600 hover:underline"
+                    >
+                      Kosongkan
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-5 gap-1.5">
+                  {JAM_KE_NUMBERS.map((num) => {
+                    const isSelected = selectedJamNumbers.includes(num);
+                    return (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => handleToggleJamNumber(num)}
+                        aria-pressed={isSelected}
+                        className={`flex h-9 items-center justify-center gap-1 rounded-lg border font-mono text-xs font-bold transition-colors ${
+                          isSelected
+                            ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-300 hover:bg-blue-50/70'
+                        }`}
+                      >
+                        {isSelected && <Check className="h-3 w-3 shrink-0" />}
+                        <span>{num}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-2.5 border-t border-slate-100 pt-2">
+                  <div className="mb-1.5 text-[10px] font-semibold text-slate-400">
+                    Pilih cepat rentang jam:
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {JAM_KE_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setJamKe(preset)}
+                        className={`rounded-md border px-2 py-1 font-mono text-[10px] font-semibold transition-colors ${
+                          jamKe === preset
+                            ? 'border-blue-600 bg-blue-50 text-blue-700'
+                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                  <span className="truncate font-mono text-[11px] font-medium text-slate-600">
+                    {jamKe.trim() ? `Terpilih: ${jamKe}` : 'Pilih minimal 1 jam'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setJamDropdownOpen(false)}
+                    className="shrink-0 rounded-lg bg-blue-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+                  >
+                    Selesai
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div>

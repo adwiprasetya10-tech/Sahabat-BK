@@ -6,11 +6,15 @@ import {
   FileSpreadsheet,
   FileText,
   Loader2,
+  Move,
   Printer,
+  RotateCcw,
   Save,
   Search,
   Sparkles,
   Trash2,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   BK_SERVICE_FIELDS,
@@ -34,6 +38,7 @@ import {
   PrintVisibilityOptions,
   ReportDateMode,
   SapaBkDatabase,
+  SignatureLayoutConfig,
   UserAccount,
 } from '../types';
 import {
@@ -57,13 +62,17 @@ import {
   parseIndonesianDateToIso,
   resolvePrintVisibility,
   resolveReportDateText,
+  resolveSignatureLayout,
 } from '../utils/signatureUtils';
 import {
   buildLast30DaysAttendanceSummary,
   renderMonthlyAttendanceChartToDataUrl,
 } from '../utils/attendanceAnalyticsUtils';
 import { MonthlyAttendanceReportChart } from './MonthlyAttendanceReportChart';
-import { SignatureStudioCanvas } from './SignatureStudioCanvas';
+import {
+  SelectedCanvasItem,
+  SignatureStudioCanvas,
+} from './SignatureStudioCanvas';
 import { buildPerwalianReportRows } from './StudentPerwalianSections';
 
 export type ReportType =
@@ -220,6 +229,25 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
     resolveReportDateText(db.settings)
   );
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [isEditingSignature, setIsEditingSignature] = useState(false);
+  const [selectedSigItem, setSelectedSigItem] = useState<SelectedCanvasItem>(null);
+  const [sigSaveNotice, setSigSaveNotice] = useState<string | null>(null);
+
+  const savedSignatureLayout = useMemo(
+    () => resolveSignatureLayout(db.settings),
+    [db.settings]
+  );
+  const [draftSignatureLayout, setDraftSignatureLayout] =
+    useState<SignatureLayoutConfig>(savedSignatureLayout);
+
+  const savedSigLayoutSignature = useMemo(
+    () => JSON.stringify(savedSignatureLayout),
+    [savedSignatureLayout]
+  );
+  useEffect(() => {
+    setDraftSignatureLayout(savedSignatureLayout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedSigLayoutSignature]);
 
   useEffect(() => {
     setReportDateMode(
@@ -243,13 +271,17 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
   );
 
   const effectiveSettings = useMemo(() => {
+    const settingsWithDraftLayout: AppSettings = {
+      ...db.settings,
+      signatureLayout: draftSignatureLayout,
+    };
     const dateOverride = {
       mode: reportDateMode,
       customDateText: customReportDateText,
     };
     if (signerMode === 'SETTINGS') {
       return applyActiveUserToSettings(
-        db.settings,
+        settingsWithDraftLayout,
         null,
         undefined,
         null,
@@ -260,7 +292,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
       const picked = db.counselors.find((c) => c.id === signerMode);
       if (picked) {
         return applyActiveUserToSettings(
-          db.settings,
+          settingsWithDraftLayout,
           currentUser,
           db.counselors,
           {
@@ -278,7 +310,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
       }
     }
     return applyActiveUserToSettings(
-      db.settings,
+      settingsWithDraftLayout,
       currentUser,
       db.counselors,
       null,
@@ -291,6 +323,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
     signerMode,
     reportDateMode,
     customReportDateText,
+    draftSignatureLayout,
   ]);
 
   useEffect(() => {
@@ -914,6 +947,130 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
     scope === 'CLASS' &&
     (reportType === 'ALL' || reportType === 'ATTENDANCE');
 
+  const hasUnsavedSignatureLayout = useMemo(() => {
+    const a = draftSignatureLayout;
+    const b = savedSignatureLayout;
+    return (
+      a.areaHeightPx !== b.areaHeightPx ||
+      a.leftBlock.xPct !== b.leftBlock.xPct ||
+      a.leftBlock.yPct !== b.leftBlock.yPct ||
+      a.rightBlock.xPct !== b.rightBlock.xPct ||
+      a.rightBlock.yPct !== b.rightBlock.yPct ||
+      a.stamp.xPct !== b.stamp.xPct ||
+      a.stamp.yPct !== b.stamp.yPct ||
+      a.stamp.scale !== b.stamp.scale ||
+      a.stamp.opacity !== b.stamp.opacity ||
+      a.stamp.rotation !== b.stamp.rotation ||
+      a.leftSignImg.xPct !== b.leftSignImg.xPct ||
+      a.leftSignImg.yPct !== b.leftSignImg.yPct ||
+      a.leftSignImg.scale !== b.leftSignImg.scale ||
+      a.leftSignImg.opacity !== b.leftSignImg.opacity ||
+      a.leftSignImg.rotation !== b.leftSignImg.rotation ||
+      a.rightSignImg.xPct !== b.rightSignImg.xPct ||
+      a.rightSignImg.yPct !== b.rightSignImg.yPct ||
+      a.rightSignImg.scale !== b.rightSignImg.scale ||
+      a.rightSignImg.opacity !== b.rightSignImg.opacity ||
+      a.rightSignImg.rotation !== b.rightSignImg.rotation
+    );
+  }, [draftSignatureLayout, savedSignatureLayout]);
+
+  const handleSignatureLayoutChange = (nextLayout: SignatureLayoutConfig) => {
+    setDraftSignatureLayout((prev) => ({
+      ...prev,
+      areaHeightPx: nextLayout.areaHeightPx,
+      leftBlock: {
+        ...prev.leftBlock,
+        xPct: nextLayout.leftBlock.xPct,
+        yPct: nextLayout.leftBlock.yPct,
+      },
+      rightBlock: {
+        ...prev.rightBlock,
+        xPct: nextLayout.rightBlock.xPct,
+        yPct: nextLayout.rightBlock.yPct,
+      },
+      stamp: {
+        ...prev.stamp,
+        xPct: nextLayout.stamp.xPct,
+        yPct: nextLayout.stamp.yPct,
+        scale: nextLayout.stamp.scale,
+        opacity: nextLayout.stamp.opacity,
+        rotation: nextLayout.stamp.rotation,
+      },
+      leftSignImg: {
+        ...prev.leftSignImg,
+        xPct: nextLayout.leftSignImg.xPct,
+        yPct: nextLayout.leftSignImg.yPct,
+        scale: nextLayout.leftSignImg.scale,
+        opacity: nextLayout.leftSignImg.opacity,
+        rotation: nextLayout.leftSignImg.rotation,
+      },
+      rightSignImg: {
+        ...prev.rightSignImg,
+        xPct: nextLayout.rightSignImg.xPct,
+        yPct: nextLayout.rightSignImg.yPct,
+        scale: nextLayout.rightSignImg.scale,
+        opacity: nextLayout.rightSignImg.opacity,
+        rotation: nextLayout.rightSignImg.rotation,
+      },
+    }));
+  };
+
+  const handleSaveSignaturePosition = () => {
+    if (onSavePrintSettings) {
+      onSavePrintSettings({
+        ...db.settings,
+        signatureLayout: draftSignatureLayout,
+      });
+    }
+    setSigSaveNotice(
+      'Posisi & ukuran gambar TTD berhasil disimpan permanen untuk cetak, PDF, dan Word.'
+    );
+    window.setTimeout(() => setSigSaveNotice(null), 4000);
+  };
+
+  const handleResetActiveSignaturePosition = () => {
+    const activeKey: 'stamp' | 'leftSignImg' | 'rightSignImg' =
+      selectedSigItem === 'stamp' || selectedSigItem === 'leftSignImg'
+        ? selectedSigItem
+        : 'rightSignImg';
+    const defaults: Record<
+      'stamp' | 'leftSignImg' | 'rightSignImg',
+      { xPct: number; yPct: number; scale: number; opacity: number; rotation: number }
+    > = {
+      stamp: { xPct: 43, yPct: 24, scale: 1.0, opacity: 0.85, rotation: -6 },
+      leftSignImg: { xPct: 6, yPct: 30, scale: 0.9, opacity: 1, rotation: 0 },
+      rightSignImg: { xPct: 60, yPct: 30, scale: 0.9, opacity: 1, rotation: 0 },
+    };
+    setDraftSignatureLayout((prev) => ({
+      ...prev,
+      [activeKey]: {
+        ...prev[activeKey],
+        ...defaults[activeKey],
+      },
+    }));
+  };
+
+  const toggleSignatureEditMode = () => {
+    setIsEditingSignature((prev) => {
+      const next = !prev;
+      if (next) {
+        const effLayout = resolveSignatureLayout(effectiveSettings);
+        if (effLayout.rightSignImg.imageUrl && visibility.showRightBlock && visibility.showSignatureImages) {
+          setSelectedSigItem('rightSignImg');
+        } else if (effLayout.leftSignImg.imageUrl && visibility.showLeftBlock && visibility.showSignatureImages) {
+          setSelectedSigItem('leftSignImg');
+        } else if (effLayout.stamp.imageUrl && visibility.showStamp) {
+          setSelectedSigItem('stamp');
+        } else {
+          setSelectedSigItem('rightBlock');
+        }
+      } else {
+        setSelectedSigItem(null);
+      }
+      return next;
+    });
+  };
+
   const hasUnsavedPrintChanges = useMemo(() => {
     const savedVis = resolvePrintVisibility(db.settings);
     const savedPaper = resolvePaperSize(db.settings);
@@ -923,6 +1080,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
     const savedDefs = db.settings.printReportDefaults || {};
 
     return (
+      hasUnsavedSignatureLayout ||
       paperSize !== savedPaper ||
       orientation !== savedOri ||
       reportDateMode !== savedDateMode ||
@@ -944,6 +1102,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
       aiStyle !== (savedDefs.aiStyle || 'formal')
     );
   }, [
+    hasUnsavedSignatureLayout,
     db.settings,
     paperSize,
     orientation,
@@ -1004,11 +1163,12 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
         reportDateMode,
         signDate: cleanDateText,
         printReportDefaults: nextDefaults,
+        signatureLayout: draftSignatureLayout,
       });
     }
 
     setSaveNotice(
-      'Pengaturan cetak & laporan resmi berhasil disimpan dan akan otomatis diterapkan saat halaman ini dibuka kembali.'
+      'Pengaturan cetak, posisi TTD, & laporan resmi berhasil disimpan dan akan otomatis diterapkan saat halaman ini dibuka kembali.'
     );
     window.setTimeout(() => setSaveNotice(null), 4000);
   };
@@ -1500,7 +1660,14 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
         </div>
       </div>
 
-      <style>{`@media print { @page { size: ${PAPER_SIZE_META[paperSize].cssSize} ${orientation}; margin: 12mm; } }`}</style>
+      {(() => {
+        const paperSpec = PAPER_SIZE_META[paperSize] || PAPER_SIZE_META.A4;
+        const activeW = orientation === 'landscape' ? paperSpec.heightMm : paperSpec.widthMm;
+        const marginX = activeW <= 165 ? 10 : 12;
+        return (
+          <style>{`@media print { @page { size: ${paperSpec.cssSize} ${orientation}; margin: 12mm ${marginX}mm; } }`}</style>
+        );
+      })()}
 
       {/* Export Action Buttons */}
       <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3.5 sm:px-5">
@@ -1574,6 +1741,27 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
           >
             <Download className="h-4 w-4 text-slate-600" /> Ekspor CSV
           </button>
+          <button
+            type="button"
+            onClick={toggleSignatureEditMode}
+            className={`col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors sm:w-auto ${
+              isEditingSignature
+                ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+                : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+            }`}
+          >
+            <Move className="h-4 w-4" />
+            {isEditingSignature ? 'Selesai Atur TTD' : 'Atur Posisi TTD Bebas'}
+          </button>
+          {hasUnsavedSignatureLayout && (
+            <button
+              type="button"
+              onClick={handleSaveSignaturePosition}
+              className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 sm:w-auto"
+            >
+              <Save className="h-4 w-4" /> Simpan Posisi TTD
+            </button>
+          )}
         </div>
 
         <span className="font-mono text-[11px] font-medium text-slate-500">
@@ -1581,63 +1769,92 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
         </span>
       </div>
 
-      {/* Official Print Preview Sheet */}
-      <div
-        className={`print-sheet mx-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition-all sm:p-8 ${
-          orientation === 'landscape'
-            ? 'max-w-6xl'
-            : paperSize === 'A5'
-            ? 'max-w-2xl'
-            : paperSize === 'B5'
-            ? 'max-w-3xl'
-            : 'max-w-4xl'
-        }`}
-      >
-        {/* Kop Surat */}
-        {visibility.showKopSurat && (
-          <div className="flex items-center justify-between gap-2 border-b-4 border-double border-slate-900 pb-3 sm:gap-4 sm:pb-4">
-            {db.settings.kopLogoLeft ? (
-              <ResilientImage
-                src={db.settings.kopLogoLeft}
-                alt="Logo Kiri Kop Surat"
-                hideOnError
-                className="h-12 w-12 shrink-0 object-contain sm:h-20 sm:w-20"
-              />
-            ) : (
-              <div className="h-12 w-12 shrink-0 sm:h-20 sm:w-20" />
-            )}
+      {/* Official Print Preview Sheet (1:1 Millimeter Paper & Margin Parity) */}
+      {(() => {
+        const paperSpec = PAPER_SIZE_META[paperSize] || PAPER_SIZE_META.A4;
+        const activePaperWidthMm =
+          orientation === 'landscape' ? paperSpec.heightMm : paperSpec.widthMm;
+        const activePaperHeightMm =
+          orientation === 'landscape' ? paperSpec.widthMm : paperSpec.heightMm;
+        const activeMarginXMm = activePaperWidthMm <= 165 ? 10 : 12;
+        const activeMarginYMm = 12;
+        const kopLogoSizeMm = activePaperWidthMm <= 165 ? 16 : 20;
 
-            <div className="min-w-0 flex-1 text-center">
-              {db.settings.kopLines.map((line, idx) =>
-                line.text.trim() ? (
-                  <div
-                    key={idx}
-                    style={{
-                      fontFamily: line.fontFamily,
-                      fontSize: `${line.fontSize}px`,
-                      fontWeight: line.bold ? 700 : 400,
-                      fontStyle: line.italic ? 'italic' : 'normal',
-                    }}
-                    className="leading-snug break-words text-slate-900"
-                  >
-                    {line.text}
+        return (
+          <div className="print-stage overflow-x-auto rounded-xl border border-slate-200 bg-slate-100/80 p-2 sm:p-5">
+            <div
+              style={{
+                width: `${activePaperWidthMm}mm`,
+                minHeight: `${activePaperHeightMm}mm`,
+                padding: `${activeMarginYMm}mm ${activeMarginXMm}mm`,
+              }}
+              className="print-sheet mx-auto rounded-lg border border-slate-200 bg-white shadow-sm transition-all"
+            >
+              {/* Kop Surat */}
+              {visibility.showKopSurat && (
+                <div className="flex items-center justify-between gap-3 border-b-4 border-double border-slate-900 pb-3.5">
+                  {db.settings.kopLogoLeft ? (
+                    <ResilientImage
+                      src={db.settings.kopLogoLeft}
+                      alt="Logo Kiri Kop Surat"
+                      hideOnError
+                      style={{
+                        width: `${kopLogoSizeMm}mm`,
+                        height: `${kopLogoSizeMm}mm`,
+                      }}
+                      className="shrink-0 object-contain"
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: `${kopLogoSizeMm}mm`,
+                        height: `${kopLogoSizeMm}mm`,
+                      }}
+                      className="shrink-0"
+                    />
+                  )}
+
+                  <div className="min-w-0 flex-1 text-center">
+                    {db.settings.kopLines.map((line, idx) =>
+                      line.text.trim() ? (
+                        <div
+                          key={idx}
+                          style={{
+                            fontFamily: line.fontFamily,
+                            fontSize: `${line.fontSize}px`,
+                            fontWeight: line.bold ? 700 : 400,
+                            fontStyle: line.italic ? 'italic' : 'normal',
+                          }}
+                          className="leading-snug break-words text-slate-900"
+                        >
+                          {line.text}
+                        </div>
+                      ) : null
+                    )}
                   </div>
-                ) : null
-              )}
-            </div>
 
-            {db.settings.kopLogoRight ? (
-              <ResilientImage
-                src={db.settings.kopLogoRight}
-                alt="Logo Kanan Kop Surat"
-                hideOnError
-                className="h-12 w-12 shrink-0 object-contain sm:h-20 sm:w-20"
-              />
-            ) : (
-              <div className="h-12 w-12 shrink-0 sm:h-20 sm:w-20" />
-            )}
-          </div>
-        )}
+                  {db.settings.kopLogoRight ? (
+                    <ResilientImage
+                      src={db.settings.kopLogoRight}
+                      alt="Logo Kanan Kop Surat"
+                      hideOnError
+                      style={{
+                        width: `${kopLogoSizeMm}mm`,
+                        height: `${kopLogoSizeMm}mm`,
+                      }}
+                      className="shrink-0 object-contain"
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: `${kopLogoSizeMm}mm`,
+                        height: `${kopLogoSizeMm}mm`,
+                      }}
+                      className="shrink-0"
+                    />
+                  )}
+                </div>
+              )}
 
         {/* Report Title */}
         <div className="my-6 text-center">
@@ -1714,15 +1931,268 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
           ))}
         </div>
 
-        {/* Official Signature Block (Live Studio Layout + Stamp & Signature Images) */}
+        {/* Official Signature Block (Live Studio Layout + Interactive Free-Move Controls) */}
         <div className="mt-8">
+          <div className="no-print mb-3 rounded-xl border border-slate-200 bg-slate-50/85 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                <Move className="h-4 w-4 text-blue-600" />
+                <span className="font-semibold text-slate-800">
+                  {isEditingSignature
+                    ? 'Mode Gerak Bebas TTD Aktif — klik & seret gambar TTD guru di mana saja pada halaman'
+                    : 'Posisi Gambar TTD Guru & Stempel'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleSignatureEditMode}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    isEditingSignature
+                      ? 'bg-slate-800 text-white hover:bg-slate-900'
+                      : 'border border-blue-200 bg-white text-blue-700 hover:bg-blue-50'
+                  }`}
+                >
+                  <Move className="h-3.5 w-3.5" />
+                  {isEditingSignature ? 'Selesai Geser' : 'Atur Gerak Bebas TTD'}
+                </button>
+
+                {(isEditingSignature || hasUnsavedSignatureLayout) && (
+                  <button
+                    type="button"
+                    onClick={handleSaveSignaturePosition}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      hasUnsavedSignatureLayout
+                        ? 'bg-emerald-600 text-white shadow-xs hover:bg-emerald-700'
+                        : 'border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    }`}
+                  >
+                    {sigSaveNotice ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    <span>{sigSaveNotice ? 'Posisi Tersimpan' : 'Simpan Posisi TTD'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {sigSaveNotice && (
+              <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-medium text-emerald-800">
+                {sigSaveNotice}
+              </div>
+            )}
+
+            {isEditingSignature && (() => {
+              const effLayout = resolveSignatureLayout(effectiveSettings);
+              const activeOverlayKey: 'rightSignImg' | 'leftSignImg' | 'stamp' | null =
+                selectedSigItem === 'rightSignImg' ||
+                selectedSigItem === 'leftSignImg' ||
+                selectedSigItem === 'stamp'
+                  ? selectedSigItem
+                  : null;
+              const activeAsset = activeOverlayKey ? effLayout[activeOverlayKey] : null;
+
+              const elementOptions: Array<{
+                key: Exclude<SelectedCanvasItem, null>;
+                label: string;
+                available: boolean;
+              }> = [
+                {
+                  key: 'rightSignImg',
+                  label: 'TTD Guru (Kanan)',
+                  available: Boolean(
+                    effLayout.rightSignImg.imageUrl &&
+                      visibility.showRightBlock &&
+                      visibility.showSignatureImages
+                  ),
+                },
+                {
+                  key: 'leftSignImg',
+                  label: 'TTD Kiri',
+                  available: Boolean(
+                    effLayout.leftSignImg.imageUrl &&
+                      visibility.showLeftBlock &&
+                      visibility.showSignatureImages
+                  ),
+                },
+                {
+                  key: 'stamp',
+                  label: 'Stempel',
+                  available: Boolean(effLayout.stamp.imageUrl && visibility.showStamp),
+                },
+                {
+                  key: 'rightBlock',
+                  label: 'Teks Kanan',
+                  available: visibility.showRightBlock,
+                },
+                {
+                  key: 'leftBlock',
+                  label: 'Teks Kiri',
+                  available: visibility.showLeftBlock,
+                },
+              ];
+
+              return (
+                <div className="mt-3 space-y-2.5 border-t border-slate-200 pt-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        Elemen:
+                      </span>
+                      {elementOptions
+                        .filter((opt) => opt.available)
+                        .map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => setSelectedSigItem(opt.key)}
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              selectedSigItem === opt.key
+                                ? 'bg-blue-600 text-white shadow-2xs'
+                                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleResetActiveSignaturePosition}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                      title="Kembalikan posisi & ukuran ke standar"
+                    >
+                      <RotateCcw className="h-3 w-3" /> Reset Posisi
+                    </button>
+                  </div>
+
+                  {!effLayout.rightSignImg.imageUrl && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-800">
+                      Gambar TTD Guru belum tersedia untuk penanda tangan ini. Unggah TTD pada menu <strong>Profil Saya</strong> (untuk Guru BK) atau <strong>Data Guru BK</strong>, atau ubah pilihan <em>Penanda Tangan (Kanan)</em> di atas.
+                    </div>
+                  )}
+
+                  {activeOverlayKey && activeAsset && (
+                    <div className="grid gap-3 rounded-lg border border-slate-200 bg-white p-2.5 sm:grid-cols-3">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
+                          Ukuran:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSignatureLayoutChange({
+                              ...draftSignatureLayout,
+                              [activeOverlayKey]: {
+                                ...draftSignatureLayout[activeOverlayKey],
+                                scale: Number(
+                                  Math.max(0.3, activeAsset.scale - 0.1).toFixed(2)
+                                ),
+                              },
+                            })
+                          }
+                          className="rounded border border-slate-300 p-1 hover:bg-slate-100"
+                          title="Perkecil"
+                        >
+                          <ZoomOut className="h-3 w-3" />
+                        </button>
+                        <input
+                          type="range"
+                          min={0.3}
+                          max={2.5}
+                          step={0.05}
+                          value={activeAsset.scale}
+                          onChange={(e) =>
+                            handleSignatureLayoutChange({
+                              ...draftSignatureLayout,
+                              [activeOverlayKey]: {
+                                ...draftSignatureLayout[activeOverlayKey],
+                                scale: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="min-w-[70px] flex-1 accent-blue-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSignatureLayoutChange({
+                              ...draftSignatureLayout,
+                              [activeOverlayKey]: {
+                                ...draftSignatureLayout[activeOverlayKey],
+                                scale: Number(
+                                  Math.min(2.5, activeAsset.scale + 0.1).toFixed(2)
+                                ),
+                              },
+                            })
+                          }
+                          className="rounded border border-slate-300 p-1 hover:bg-slate-100"
+                          title="Perbesar"
+                        >
+                          <ZoomIn className="h-3 w-3" />
+                        </button>
+                        <span className="font-mono text-[11px] text-slate-600 tabular-nums">
+                          {Math.round(activeAsset.scale * 100)}%
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
+                          Rotasi:
+                        </span>
+                        <input
+                          type="range"
+                          min={-30}
+                          max={30}
+                          step={1}
+                          value={activeAsset.rotation}
+                          onChange={(e) =>
+                            handleSignatureLayoutChange({
+                              ...draftSignatureLayout,
+                              [activeOverlayKey]: {
+                                ...draftSignatureLayout[activeOverlayKey],
+                                rotation: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="min-w-[70px] flex-1 accent-blue-600"
+                        />
+                        <span className="w-10 text-right font-mono text-[11px] text-slate-600 tabular-nums">
+                          {activeAsset.rotation}°
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-slate-700">Koordinat:</span>
+                        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-slate-700 tabular-nums">
+                          X {Number(activeAsset.xPct.toFixed(1))}% · Y{' '}
+                          {Number(activeAsset.yPct.toFixed(1))}%
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+
           <SignatureStudioCanvas
             settings={effectiveSettings}
-            editable={false}
+            editable={isEditingSignature}
             visibility={visibility}
+            selectedItem={selectedSigItem}
+            onSelectItem={setSelectedSigItem}
+            onChangeLayout={handleSignatureLayoutChange}
           />
         </div>
-      </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

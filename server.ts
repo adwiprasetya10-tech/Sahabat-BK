@@ -9,6 +9,15 @@ import net from 'node:net';
 import { promisify } from 'node:util';
 import { GoogleGenAI, Type } from '@google/genai';
 import { buildPublicDisplayStats } from './src/utils/publicStatsUtils.ts';
+import {
+  buildSchoolSearchQueries,
+  estimateMinutesFromDistance,
+  estimateModeMinutesWithOsrmDriving,
+  formatDistanceKm,
+  getModeProfile,
+  haversineDistanceKm,
+  parseLatLngPair,
+} from './src/utils/commuteCalculator.ts';
 import type { SapaBkDatabase } from './src/types.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -1623,6 +1632,315 @@ async function createApp() {
     );
     res.json({ stats, updatedAt: env.updatedAt });
   });
+
+  const geocodeCache = new Map<
+    string,
+    { lat: number; lng: number; label: string; cachedAt: number }
+  >();
+  const GEOCODE_CACHE_TTL_MS = 1000 * 60 * 60 * 6;
+
+  async function geocodeNominatimCandidates(
+    queries: string[],
+    cityHint?: string
+  ): Promise<{ lat: number; lng: number; label: string } | null> {
+    const cleanCity = (cityHint || '').trim().toLowerCase();
+    const cleanQueries = queries
+      .map((q) => String(q || '').trim().slice(0, 180))
+      .filter((q) => q.length >= 3)
+      .slice(0, 6);
+
+    for (const q of cleanQueries) {
+      const cacheKey = `${cleanCity}::${q.toLowerCase()}`;
+      const cached = geocodeCache.get(cacheKey);
+      if (cached && Date.now() - cached.cachedAt < GEOCODE_CACHE_TTL_MS) {
+        return { lat: cached.lat, lng: cached.lng, label: cached.label };
+      }
+
+      try {
+        const searchUrl = new URL('https://nominatim.openstreetmap.org/search');
+        searchUrl.searchParams.set('q', q);
+        searchUrl.searchParams.set('format', 'json');
+        searchUrl.searchParams.set('limit', '5');
+        searchUrl.searchParams.set('countrycodes', 'id');
+
+        const resp = await fetch(searchUrl.toString(), {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'SapaBK-CommuteResolver/1.0',
+          },
+          signal: AbortSignal.timeout(5500),
+        });
+        if (!resp.ok) continue;
+
+        const rows = (await resp.json()) as Array<{
+          lat?: string;
+          lon?: string;
+          name?: string;
+          display_name?: string;
+          type?: string;
+          class?: string;
+        }>;
+        if (!Array.isArray(rows) || rows.length === 0) continue;
+
+        const scored = rows
+          .map((row) => {
+            const coords = parseLatLngPair(row.lat, row.lon);
+            if (!coords) return null;
+            const displayLower = String(row.display_name || '').toLowerCase();
+            const nameLower = String(row.name || '').toLowerCase();
+            if (cleanCity && !displayLower.includes(cleanCity)) {
+              return null;
+            }
+            let score = 0;
+            if (row.type === 'school' || row.class === 'amenity') score += 5;
+            if (displayLower.includes('pramuka')) score += 4;
+            if (nameLower.includes('sma 1') || nameLower.includes('sma negeri 1')) score += 4;
+            if (nameLower.includes('gebog') && !q.toLowerCase().includes('gebog')) score -= 6;
+            return {
+              ...coords,
+              label: String(row.display_name || row.name || q),
+              score,
+            };
+          })
+          .filter((item): item is { lat: number; lng: number; label: string; score: number } =>
+            Boolean(item)
+          )
+          .sort((a, b) => b.score - a.score);
+
+        if (scored.length > 0 && scored[0].score >= 0) {
+          const best = {
+            lat: scored[0].lat,
+            lng: scored[0].lng,
+            label: scored[0].label,
+          };
+          geocodeCache.set(cacheKey, { ...best, cachedAt: Date.now() });
+          return best;
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    return null;
+  }
+
+  async function resolveActiveSchoolLocation(customQueries?: string[]): Promise<{
+    lat: number;
+    lng: number;
+    label: string;
+    source: 'admin-settings' | 'nominatim';
+  } | null> {
+    const env = loadServerDb();
+    const serverSettings =
+      (env.payload?.settings as Partial<SapaBkDatabase['settings']> | undefined) || undefined;
+
+    const adminCoords = parseLatLngPair(
+      serverSettings?.schoolLat,
+      serverSettings?.schoolLng
+    );
+    if (adminCoords) {
+      return {
+        ...adminCoords,
+        label: 'Titik Lokasi Sekolah (Pengaturan Admin)',
+        source: 'admin-settings',
+      };
+    }
+
+    const queries = Array.isArray(customQueries) && customQueries.length > 0
+      ? customQueries
+      : buildSchoolSearchQueries(serverSettings);
+    const cityHint = (serverSettings?.signCity || 'Kudus').trim() || 'Kudus';
+    const geocoded = await geocodeNominatimCandidates(
+      queries.length > 0 ? queries : ['SMA 1 Kudus, Kudus', 'Jalan Pramuka 41, Kudus'],
+      cityHint
+    );
+    if (geocoded) {
+      return { ...geocoded, source: 'nominatim' };
+    }
+    return null;
+  }
+
+  app.post(
+    '/api/commute/resolve-school',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const body = (req.body || {}) as { queries?: unknown; ignoreSaved?: unknown };
+      const queries = Array.isArray(body.queries)
+        ? body.queries.map((q) => String(q || '').trim()).filter(Boolean).slice(0, 6)
+        : undefined;
+
+      if (body.ignoreSaved === true) {
+        const env = loadServerDb();
+        const serverSettings =
+          (env.payload?.settings as Partial<SapaBkDatabase['settings']> | undefined) || undefined;
+        const cityHint = (serverSettings?.signCity || 'Kudus').trim() || 'Kudus';
+        const resolved = await geocodeNominatimCandidates(
+          queries && queries.length > 0
+            ? queries
+            : buildSchoolSearchQueries(serverSettings),
+          cityHint
+        );
+        if (!resolved) {
+          res.status(404).json({
+            error: 'Titik lokasi sekolah belum ditemukan secara otomatis. Silakan pilih langsung di peta atau masukkan Latitude & Longitude.',
+          });
+          return;
+        }
+        res.json({ ...resolved, source: 'nominatim' });
+        return;
+      }
+
+      const resolved = await resolveActiveSchoolLocation(queries);
+      if (!resolved) {
+        res.status(404).json({
+          error: 'Titik lokasi sekolah belum diatur dan pencarian otomatis belum menemukan lokasi.',
+        });
+        return;
+      }
+      res.json(resolved);
+    }
+  );
+
+  app.post(
+    '/api/commute/estimate',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const body = (req.body || {}) as {
+        homeLat?: unknown;
+        homeLng?: unknown;
+        homeAddress?: unknown;
+        schoolLat?: unknown;
+        schoolLng?: unknown;
+        schoolQueries?: unknown;
+        mode?: unknown;
+      };
+
+      const mode = String(body.mode || '').trim();
+      const profile = getModeProfile(mode);
+
+      let origin = parseLatLngPair(
+        typeof body.homeLat === 'number' || typeof body.homeLat === 'string'
+          ? String(body.homeLat)
+          : '',
+        typeof body.homeLng === 'number' || typeof body.homeLng === 'string'
+          ? String(body.homeLng)
+          : ''
+      );
+
+      if (!origin) {
+        const homeAddr = String(body.homeAddress || '').trim().slice(0, 200);
+        if (homeAddr.length >= 4) {
+          const homeGeo = await geocodeNominatimCandidates([homeAddr]);
+          if (homeGeo) {
+            origin = { lat: homeGeo.lat, lng: homeGeo.lng };
+          }
+        }
+      }
+
+      const explicitSchool = parseLatLngPair(
+        typeof body.schoolLat === 'number' || typeof body.schoolLat === 'string'
+          ? String(body.schoolLat)
+          : '',
+        typeof body.schoolLng === 'number' || typeof body.schoolLng === 'string'
+          ? String(body.schoolLng)
+          : ''
+      );
+
+      const schoolQueries = Array.isArray(body.schoolQueries)
+        ? body.schoolQueries.map((q) => String(q || '').trim()).filter(Boolean).slice(0, 6)
+        : undefined;
+
+      const resolvedSchool = explicitSchool
+        ? { ...explicitSchool, label: 'Titik Sekolah', source: 'admin-settings' as const }
+        : await resolveActiveSchoolLocation(schoolQueries);
+
+      if (!origin || !resolvedSchool) {
+        res.status(422).json({
+          error: !origin
+            ? 'Koordinat atau alamat rumah siswa belum lengkap untuk dihitung.'
+            : 'Titik koordinat sekolah belum diatur.',
+          origin,
+          destination: resolvedSchool,
+        });
+        return;
+      }
+
+      // Compute real road route distance via OSRM public routing engine
+      let osrmDistanceMeters: number | null = null;
+      let osrmDurationSeconds: number | null = null;
+      try {
+        const osrmUrl = `https://router.project-osrm.org/route/v1/${encodeURIComponent(
+          profile.osrmProfile
+        )}/${origin.lng.toFixed(6)},${origin.lat.toFixed(6)};${resolvedSchool.lng.toFixed(
+          6
+        )},${resolvedSchool.lat.toFixed(6)}?overview=false`;
+        const routeRes = await fetch(osrmUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(5500),
+        });
+        if (routeRes.ok) {
+          const routeJson = (await routeRes.json()) as {
+            code?: string;
+            routes?: Array<{ distance?: number; duration?: number }>;
+          };
+          const bestRoute = routeJson.routes?.[0];
+          if (
+            routeJson.code === 'Ok' &&
+            bestRoute &&
+            typeof bestRoute.distance === 'number' &&
+            bestRoute.distance > 0
+          ) {
+            osrmDistanceMeters = bestRoute.distance;
+            if (typeof bestRoute.duration === 'number' && bestRoute.duration > 0) {
+              osrmDurationSeconds = bestRoute.duration;
+            }
+          }
+        }
+      } catch {
+        // Fallback smoothly to Haversine road-factor calculation below
+      }
+
+      if (osrmDistanceMeters !== null) {
+        const distanceKmNumber = osrmDistanceMeters / 1000;
+        const durationMinutes = mode
+          ? String(
+              estimateModeMinutesWithOsrmDriving(
+                distanceKmNumber,
+                osrmDurationSeconds,
+                mode
+              )
+            )
+          : '';
+
+        res.json({
+          distanceKm: formatDistanceKm(distanceKmNumber),
+          durationMinutes,
+          origin,
+          destination: { lat: resolvedSchool.lat, lng: resolvedSchool.lng },
+          schoolLabel: resolvedSchool.label,
+          schoolSource: resolvedSchool.source,
+          routeSource: 'osrm-route',
+        });
+        return;
+      }
+
+      const straightKm = haversineDistanceKm(origin, resolvedSchool);
+      const roadKm = Math.max(0.1, straightKm * profile.roadFactor);
+      const mins = mode ? String(estimateMinutesFromDistance(roadKm, mode)) : '';
+
+      res.json({
+        distanceKm: formatDistanceKm(roadKm),
+        durationMinutes: mins,
+        origin,
+        destination: { lat: resolvedSchool.lat, lng: resolvedSchool.lng },
+        schoolLabel: resolvedSchool.label,
+        schoolSource: resolvedSchool.source,
+        routeSource: 'coords',
+      });
+    }
+  );
 
   app.get('/api/image-proxy', async (req: Request, res: Response) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';

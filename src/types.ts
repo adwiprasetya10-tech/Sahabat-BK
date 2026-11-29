@@ -398,6 +398,8 @@ export interface AppSettings {
   printReportDefaults?: PrintReportDefaults;
   signatureLayout?: SignatureLayoutConfig;
   classes?: string[];
+  schoolLat?: string;
+  schoolLng?: string;
 }
 
 export type CloudProvider = 'local' | 'supabase' | 'firebase';

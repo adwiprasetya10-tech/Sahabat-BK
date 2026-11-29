@@ -241,3 +241,50 @@ export async function fetchPublicDisplayStats(): Promise<{
     updatedAt: string | null;
   }>(res);
 }
+
+export interface SchoolLocationLookupResponse {
+  lat: number;
+  lng: number;
+  label: string;
+  source: 'admin-settings' | 'nominatim';
+}
+
+export async function resolveSchoolLocationApi(params?: {
+  queries?: string[];
+  ignoreSaved?: boolean;
+}): Promise<SchoolLocationLookupResponse> {
+  const res = await fetch('/api/commute/resolve-school', {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(params || {}),
+  });
+  return parseJsonOrThrow<SchoolLocationLookupResponse>(res);
+}
+
+export interface ServerCommuteEstimateResponse {
+  distanceKm: string;
+  durationMinutes: string;
+  origin: { lat: number; lng: number };
+  destination: { lat: number; lng: number };
+  schoolLabel?: string;
+  schoolSource?: 'admin-settings' | 'nominatim';
+  routeSource: 'osrm-route' | 'coords';
+}
+
+export async function estimateCommuteApi(payload: {
+  homeLat?: number | string;
+  homeLng?: number | string;
+  homeAddress?: string;
+  schoolLat?: number | string;
+  schoolLng?: number | string;
+  schoolQueries?: string[];
+  mode: string;
+}): Promise<ServerCommuteEstimateResponse> {
+  const res = await fetch('/api/commute/estimate', {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow<ServerCommuteEstimateResponse>(res);
+}
+

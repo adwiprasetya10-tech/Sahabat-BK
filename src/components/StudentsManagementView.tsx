@@ -694,6 +694,7 @@ export const StudentsManagementView: React.FC<StudentsManagementViewProps> = ({
               <StudentPerwalianSections
                 student={formData}
                 mode="admin"
+                settings={db.settings}
                 schoolClasses={schoolClasses}
                 counselorNames={db.counselors.map((c) => c.nama)}
                 onChangeStudent={(updater) => setFormData((prev) => updater(prev))}

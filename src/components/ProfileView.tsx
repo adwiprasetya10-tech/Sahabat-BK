@@ -402,6 +402,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               student={form}
               savedStudent={student}
               mode="self"
+              settings={db.settings}
               onChangeStudent={(updater) => {
                 setIsDirty(true);
                 setForm((prev) => (prev ? { ...updater(prev), id: prev.id } : prev));

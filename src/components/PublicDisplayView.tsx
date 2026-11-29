@@ -157,20 +157,44 @@ const DistributionBarList: React.FC<{
             </div>
             <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
               <motion.div
-                className="h-full rounded-full"
-                initial={shouldReduceMotion ? false : { width: '0%', opacity: 0.7 }}
-                whileInView={{ width: `${Math.max(4, item.pct)}%`, opacity: 1 }}
-                viewport={{ once: false, amount: 'some' }}
+                className="relative h-full overflow-hidden rounded-full"
+                initial={shouldReduceMotion ? false : { width: '0%', opacity: 0.8 }}
+                animate={
+                  shouldReduceMotion
+                    ? { width: `${Math.max(4, item.pct)}%`, opacity: 1 }
+                    : {
+                        width: [
+                          `${Math.max(4, Math.round(item.pct * 0.85))}%`,
+                          `${Math.max(4, item.pct)}%`,
+                          `${Math.max(4, Math.round(item.pct * 0.85))}%`,
+                        ],
+                        opacity: 1,
+                      }
+                }
                 transition={{
-                  type: 'spring',
-                  stiffness: 115,
-                  damping: 18,
-                  delay: Math.min(idx * 0.04, 0.24),
+                  duration: 2.5,
+                  delay: (idx % 6) * 0.18,
+                  repeat: shouldReduceMotion ? 0 : Infinity,
+                  ease: 'easeInOut',
                 }}
                 style={{
                   background: barGradient,
                 }}
-              />
+              >
+                {!shouldReduceMotion && (
+                  <motion.div
+                    aria-hidden="true"
+                    animate={{ x: ['-100%', '220%'] }}
+                    transition={{
+                      duration: 2.4,
+                      delay: (idx % 6) * 0.25,
+                      repeat: Infinity,
+                      ease: 'easeInOut',
+                    }}
+                    className="absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/35 to-transparent"
+                  />
+                )}
+              </motion.div>
             </div>
           </div>
         );
@@ -406,16 +430,24 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
           {/* Card 1: Soft Lavender / Violet */}
           <motion.div
             initial={shouldReduceMotion ? false : { opacity: 0, y: 16, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.42, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
-            whileHover={{ y: -4, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
+            animate={
+              shouldReduceMotion
+                ? { opacity: 1, y: 0, scale: 1 }
+                : { opacity: 1, y: [0, -4, 0], scale: 1 }
+            }
+            transition={{
+              opacity: { duration: 0.42, delay: 0.04 },
+              scale: { duration: 0.42, delay: 0.04 },
+              y: { duration: 3.2, delay: 0.1, repeat: Infinity, ease: 'easeInOut' },
+            }}
+            whileHover={{ scale: 1.02, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
             className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#9c84f6] via-[#8366ec] to-[#684be2] p-5 text-white shadow-[0_12px_28px_-10px_rgba(104,75,226,0.48)]"
           >
             {!shouldReduceMotion && (
               <motion.div
                 aria-hidden="true"
-                animate={{ scale: [1, 1.12, 1], opacity: [0.14, 0.24, 0.14] }}
-                transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
+                animate={{ scale: [1, 1.14, 1], opacity: [0.14, 0.26, 0.14] }}
+                transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
                 className="pointer-events-none absolute -top-8 -right-8 h-28 w-28 rounded-full bg-white/30 blur-xl"
               />
             )}
@@ -442,16 +474,24 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
           {/* Card 2: Ocean Blue */}
           <motion.div
             initial={shouldReduceMotion ? false : { opacity: 0, y: 16, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.42, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
-            whileHover={{ y: -4, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
+            animate={
+              shouldReduceMotion
+                ? { opacity: 1, y: 0, scale: 1 }
+                : { opacity: 1, y: [0, -4, 0], scale: 1 }
+            }
+            transition={{
+              opacity: { duration: 0.42, delay: 0.1 },
+              scale: { duration: 0.42, delay: 0.1 },
+              y: { duration: 3.2, delay: 0.45, repeat: Infinity, ease: 'easeInOut' },
+            }}
+            whileHover={{ scale: 1.02, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
             className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#52a6ff] via-[#3182f6] to-[#1b62e3] p-5 text-white shadow-[0_12px_28px_-10px_rgba(37,99,235,0.46)]"
           >
             {!shouldReduceMotion && (
               <motion.div
                 aria-hidden="true"
-                animate={{ scale: [1, 1.12, 1], opacity: [0.14, 0.24, 0.14] }}
-                transition={{ duration: 6.5, delay: 0.8, repeat: Infinity, ease: 'easeInOut' }}
+                animate={{ scale: [1, 1.14, 1], opacity: [0.14, 0.26, 0.14] }}
+                transition={{ duration: 4.8, delay: 0.6, repeat: Infinity, ease: 'easeInOut' }}
                 className="pointer-events-none absolute -top-8 -right-8 h-28 w-28 rounded-full bg-white/30 blur-xl"
               />
             )}
@@ -476,10 +516,24 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
               <motion.div
                 className="h-full rounded-full bg-white/90"
                 initial={shouldReduceMotion ? false : { width: '0%' }}
-                animate={{
-                  width: `${snapshot.attendanceTotalRecords > 0 ? Math.max(4, snapshot.attendancePct) : 0}%`,
+                animate={
+                  shouldReduceMotion || snapshot.attendanceTotalRecords === 0
+                    ? {
+                        width: `${snapshot.attendanceTotalRecords > 0 ? Math.max(4, snapshot.attendancePct) : 0}%`,
+                      }
+                    : {
+                        width: [
+                          `${Math.max(4, Math.round(snapshot.attendancePct * 0.85))}%`,
+                          `${Math.max(4, snapshot.attendancePct)}%`,
+                          `${Math.max(4, Math.round(snapshot.attendancePct * 0.85))}%`,
+                        ],
+                      }
+                }
+                transition={{
+                  duration: 2.5,
+                  repeat: shouldReduceMotion ? 0 : Infinity,
+                  ease: 'easeInOut',
                 }}
-                transition={{ type: 'spring', stiffness: 115, damping: 18 }}
               />
             </div>
             <div className="relative mt-2.5 flex flex-wrap items-center gap-x-2 border-t border-white/20 pt-2 font-mono text-[11px] font-medium text-white/95 tabular-nums">
@@ -498,16 +552,24 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
           {/* Card 3: Coral Rose */}
           <motion.div
             initial={shouldReduceMotion ? false : { opacity: 0, y: 16, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.42, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            whileHover={{ y: -4, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
+            animate={
+              shouldReduceMotion
+                ? { opacity: 1, y: 0, scale: 1 }
+                : { opacity: 1, y: [0, -4, 0], scale: 1 }
+            }
+            transition={{
+              opacity: { duration: 0.42, delay: 0.16 },
+              scale: { duration: 0.42, delay: 0.16 },
+              y: { duration: 3.2, delay: 0.8, repeat: Infinity, ease: 'easeInOut' },
+            }}
+            whileHover={{ scale: 1.02, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
             className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#ff8890] via-[#fb6a79] to-[#eb4b68] p-5 text-white shadow-[0_12px_28px_-10px_rgba(235,75,104,0.45)]"
           >
             {!shouldReduceMotion && (
               <motion.div
                 aria-hidden="true"
-                animate={{ scale: [1, 1.12, 1], opacity: [0.14, 0.24, 0.14] }}
-                transition={{ duration: 7, delay: 1.4, repeat: Infinity, ease: 'easeInOut' }}
+                animate={{ scale: [1, 1.14, 1], opacity: [0.14, 0.26, 0.14] }}
+                transition={{ duration: 5.1, delay: 1.2, repeat: Infinity, ease: 'easeInOut' }}
                 className="pointer-events-none absolute -top-8 -right-8 h-28 w-28 rounded-full bg-white/30 blur-xl"
               />
             )}
@@ -528,8 +590,23 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
               <motion.div
                 className="h-full rounded-full bg-white/90"
                 initial={shouldReduceMotion ? false : { width: '0%' }}
-                animate={{ width: `${Math.max(4, snapshot.perwalianAvgPct)}%` }}
-                transition={{ type: 'spring', stiffness: 115, damping: 18 }}
+                animate={
+                  shouldReduceMotion
+                    ? { width: `${Math.max(4, snapshot.perwalianAvgPct)}%` }
+                    : {
+                        width: [
+                          `${Math.max(4, Math.round(snapshot.perwalianAvgPct * 0.85))}%`,
+                          `${Math.max(4, snapshot.perwalianAvgPct)}%`,
+                          `${Math.max(4, Math.round(snapshot.perwalianAvgPct * 0.85))}%`,
+                        ],
+                      }
+                }
+                transition={{
+                  duration: 2.5,
+                  delay: 0.3,
+                  repeat: shouldReduceMotion ? 0 : Infinity,
+                  ease: 'easeInOut',
+                }}
               />
             </div>
             <div className="relative mt-2.5 border-t border-white/20 pt-2 font-mono text-[11px] font-medium text-white/95 tabular-nums">
@@ -540,9 +617,17 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
           {/* Card 4: Warm Sunset Amber-Orange */}
           <motion.div
             initial={shouldReduceMotion ? false : { opacity: 0, y: 16, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.42, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            whileHover={{ y: -4, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
+            animate={
+              shouldReduceMotion
+                ? { opacity: 1, y: 0, scale: 1 }
+                : { opacity: 1, y: [0, -4, 0], scale: 1 }
+            }
+            transition={{
+              opacity: { duration: 0.42, delay: 0.22 },
+              scale: { duration: 0.42, delay: 0.22 },
+              y: { duration: 3.2, delay: 1.15, repeat: Infinity, ease: 'easeInOut' },
+            }}
+            whileHover={{ scale: 1.02, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
             className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#ffb468] via-[#fa9144] to-[#ec702c] p-5 text-white shadow-[0_12px_28px_-10px_rgba(236,112,44,0.45)]"
           >
             {!shouldReduceMotion && (
@@ -1020,13 +1105,22 @@ export const PublicDisplayView: React.FC<PublicDisplayViewProps> = ({
                             <motion.div
                               className="h-full rounded-full"
                               initial={shouldReduceMotion ? false : { width: '0%' }}
-                              whileInView={{ width: `${Math.max(4, row.attendancePct)}%` }}
-                              viewport={{ once: false, amount: 'some' }}
+                              animate={
+                                shouldReduceMotion
+                                  ? { width: `${Math.max(4, row.attendancePct)}%` }
+                                  : {
+                                      width: [
+                                        `${Math.max(4, Math.round(row.attendancePct * 0.85))}%`,
+                                        `${Math.max(4, row.attendancePct)}%`,
+                                        `${Math.max(4, Math.round(row.attendancePct * 0.85))}%`,
+                                      ],
+                                    }
+                              }
                               transition={{
-                                type: 'spring',
-                                stiffness: 120,
-                                damping: 18,
-                                delay: Math.min(idx * 0.025, 0.25),
+                                duration: 2.5,
+                                delay: (idx % 6) * 0.15,
+                                repeat: shouldReduceMotion ? 0 : Infinity,
+                                ease: 'easeInOut',
                               }}
                               style={{ backgroundColor: attBarColor }}
                             />

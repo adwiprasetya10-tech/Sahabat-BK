@@ -182,6 +182,12 @@ function normalizeDatabase(raw: SapaBkDatabase): SapaBkDatabase {
           ? { printReportDefaults: rawSettings.printReportDefaults }
           : {}),
         classes: getSchoolClasses(rawSettings).slice(0, 100),
+        ...(typeof rawSettings.schoolLat === 'string' && rawSettings.schoolLat.trim()
+          ? { schoolLat: rawSettings.schoolLat.trim().slice(0, 32) }
+          : {}),
+        ...(typeof rawSettings.schoolLng === 'string' && rawSettings.schoolLng.trim()
+          ? { schoolLng: rawSettings.schoolLng.trim().slice(0, 32) }
+          : {}),
         signatureLayout: resolveSignatureLayout(rawSettings),
       })
     : raw.settings;

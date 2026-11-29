@@ -229,7 +229,9 @@
         "printVisibility": { "type": "object" },
         "printReportDefaults": { "type": "object" },
         "signatureLayout": { "type": "object" },
-        "classes": { "type": "array" }
+        "classes": { "type": "array" },
+        "schoolLat": { "type": "string", "maxLength": 32 },
+        "schoolLng": { "type": "string", "maxLength": 32 }
       },
       "required": ["appName", "appSubtitle", "appLogoUrl", "kopLogoLeft", "kopLogoRight", "kopLines", "signCity", "signDate", "signLeftTitle", "signLeftName", "signLeftNip", "signRightTitle", "signRightName", "signRightNip"]
     },
